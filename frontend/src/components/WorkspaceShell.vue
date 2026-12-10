@@ -2,7 +2,7 @@
 import { nextTick, ref } from 'vue'
 import type { Session } from '../api/workspace'
 
-defineProps<{ section: 'ips' | 'scripts' | 'schedule'; session: Session; signingOut: boolean; error: string }>()
+defineProps<{ section: 'ips' | 'scripts' | 'schedule' | 'dashboard'; session: Session; signingOut: boolean; error: string }>()
 const emit = defineEmits<{ logout: [] }>()
 const location = window.location
 const open = ref(false)
@@ -17,8 +17,9 @@ const sections = [
   { key: 'ips', text: 'IP 档案', url: '/ips' },
   { key: 'scripts', text: '脚本工坊', url: '/scripts' },
   { key: 'schedule', text: '排期日历', url: '/schedule' },
+  { key: 'dashboard', text: '运营看板', url: '/dashboard' },
 ]
-const upcoming = ['素材库', '对标与选题', '运营看板']
+const upcoming = ['素材库', '对标与选题']
 </script>
 
 <template>

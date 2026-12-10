@@ -1,3 +1,4 @@
+from datetime import datetime
 import json
 from pathlib import Path
 from unittest.mock import patch
@@ -398,3 +399,61 @@ def test_workspace_publication_and_playback(client, data_engine):
     correction, = (row for row in corrections if row["before_json"] is not None)
     assert correction["before_json"]["views"] == 0
     assert correction["after_json"]["views"] == 9223372036854775807
+
+
+def test_dashboard_filters_by_beijing_plan_and_publication_days(client, data_engine):
+    root = f"{BASE}/workspace"
+    url = f"{root}/dashboard"
+    first_day = {"start": "2026-07-02", "end": "2026-07-02"}
+    next_day = {"start": "2026-07-03", "end": "2026-07-03"}
+    assert client.get(url, params=first_day).status_code == 401
+    first_plan = fixture_id("publish_plan", 1)
+    first_video = fixture_id("published_video", 1)
+    second_video = fixture_id("published_video", 2)
+    with data_engine.begin() as cx:
+        first_ip = cx.scalar(select(db.plan.c.ip_id).where(db.plan.c.id == first_plan))
+        cx.execute(update(db.plan).where(db.plan.c.id == first_plan).values(scheduled_at=datetime(2026, 7, 2, 15, 59)))
+        cx.execute(update(db.video).where(db.video.c.id == first_video).values(published_at=datetime(2026, 7, 2, 16)))
+        cx.execute(update(db.metric).where(
+            db.metric.c.video_id == first_video, db.metric.c.milestone == 1,
+        ).values(views=0))
+        cx.execute(update(db.metric).where(
+            db.metric.c.video_id == first_video, db.metric.c.milestone == 3,
+        ).values(views=None))
+        cx.execute(update(db.metric).where(
+            db.metric.c.video_id.in_((first_video, second_video)), db.metric.c.milestone == 7,
+        ).values(views=(1 << 63) - 1))
+
+    operator = client.post(f"{root}/auth/login", json={"account_id": fixture_id("user", 1)})
+    assert operator.status_code == 200
+    reply = client.get(url, params={**first_day, "ip_id": first_ip})
+    assert reply.headers["X-Integration-Mode"] == "mock"
+    first = reply.json()
+    assert (first["planned"], first["published"]) == (1, 0)
+    assert first["days"] == [{"date": "2026-07-02", "planned": 1, "published": 0}]
+    assert first["items"][0]["plan_id"] == first_plan
+    assert first["playback"][0] == {"milestone": 1, "views": None, "recorded": 0}
+    scoped = client.get(url, params={**next_day, "ip_id": first_ip}).json()
+    assert (scoped["planned"], scoped["published"]) == (0, 1)
+    assert scoped["playback"] == [
+        {"milestone": 1, "views": "0", "recorded": 1},
+        {"milestone": 3, "views": None, "recorded": 0},
+        {"milestone": 7, "views": str((1 << 63) - 1), "recorded": 1},
+    ]
+    assert scoped["items"][0]["playback"]["3"] == {"views": None}
+    total = client.get(url, params=next_day).json()
+    assert (total["planned"], total["published"]) == (1, 2)
+    assert total["playback"][2]["views"] == str(2 * ((1 << 63) - 1))
+    assert client.get(url, params={"start": "2026-01-01", "end": "2026-07-02"}).status_code == 422
+    assert client.get(url, params={"start": "2026-01-01", "end": "2025-12-30"}).status_code == 422
+
+    author = client.post(f"{root}/auth/login", json={"account_id": fixture_id("user", 3)})
+    assert author.status_code == 200
+    result = client.get(url, params=next_day).json()
+    allowed = {item["id"] for item in result["ips"]}
+    with data_engine.connect() as cx:
+        grants = set(cx.scalars(select(db.ip_grant.c.ip_id).where(db.ip_grant.c.user_id == fixture_id("user", 3))))
+    assert allowed == grants and first_ip in allowed
+    assert fixture_id("ip_account", 2) not in allowed
+    assert all(item["ip_id"] in allowed for item in result["items"])
+    assert client.get(url, params={**next_day, "ip_id": fixture_id("ip_account", 2)}).status_code == 404

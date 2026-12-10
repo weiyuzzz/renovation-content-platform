@@ -107,3 +107,12 @@ stateDiagram-v2
 | `PUT /published-videos/{video_id}/metrics/{milestone}` | 节点为 1、3、7。提交 `observed_at, views, likes, comments, completion_rate`。计数接受整数或十进制整数字符串，完播率按 0–1 比例。观察时间早于发布返回 422。相同内容重试不重复写更正日志。 |
 
 时间输入须带时区，读取以 UTC 返回，页面使用北京时间。按 1、3、7 固定顺序返回 `metrics`，`snapshot=null` 表示整个节点待回填。快照里的数值使用十进制字符串避免浏览器截断大整数，`null` 表示指标未提供，`"0"` 表示实际零值。真实统计窗口待 Q05 确认。
+
+
+### 开发工作台运营看板
+
+`GET /api/v1/mock/workspace/dashboard?start=2026-09-27&end=2026-10-11&ip_id=<uuid>`。日期必填，按北京时间闭区间解释，同日可查，最多 92 天。时间范围在查询时转为 UTC 半开区间。IP 可省略，默认查会话可见 IP；越权或未知 IP 返回 404。
+
+- `planned` 按排期时间，`published` 按实际发布时间。各自按日期汇总至 `days`，无活动的日期返回 0。
+- `playback` 按选定周期内实际发布的成片归组，从已有 1/3/7 日快照独立统计。节点含 `milestone, views, recorded`。当无已填播放量时 `views=null`。计数和汇总播放量保留十进制字符串，实际零值为 `"0"`。覆盖率分母为 `published`。
+- `items` 包含计划或实际时间命中范围的去重排期、定稿版本、状态及已保存的播放量。节点没有快照时省略对应键，已存快照但未填写播放量时其 `views=null`。详情可通过内部 `plan_id` 打开，测试来源和实际观察时间在发布详情中显示。
