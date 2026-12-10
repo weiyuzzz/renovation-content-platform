@@ -122,3 +122,25 @@ npm run dev
 ```
 
 打开 [工作台](http://127.0.0.1:5173/)，选择操盘手查看「对标与选题」及「系统设置」。后端仅监听本机。使用不同端口时，通过 `seeds.preview --port` 和前端 `API_PROXY_TARGET` 配对配置。该方式用于开发演示和自动验证。MySQL、MinIO 和实际账号仍走各自的部署与验收流程。
+
+## 模拟授权与恢复回归
+
+在工作台选择操盘手，从「系统设置」进入「用户与授权」。修改测试账号的启用状态、角色或 IP 授权会撤销该账号的会话。可在登录页的「更多测试账号」切到新建账号核对授权范围。
+
+有 Docker Engine 和 Node.js 时，在仓库根目录执行：
+
+```sh
+bash scripts/rehearse-compose-recovery.sh
+```
+
+脚本使用两个随机名称的 Compose 项目、独立数据库和对象卷以及随机临时凭据。默认占用本机 55000–55003、55010–55013 端口，可用 `P0_RECOVERY_PORT_BASE` 调整。演练包含初次部署、MySQL 故障及恢复、模拟素材续传、已有库迁移、逻辑备份及停写后的对象卷备份，最后在新环境核对账号授权、脚本引用以及素材原件和缩略图哈希。退出时清理本次测试项目、卷和临时文件。MinIO 卷备份仅适用于此次同版本隔离恢复演练。
+
+浏览器用例需先启动一套隔离的模拟工作台，在根目录执行：
+
+```sh
+npm --prefix frontend ci
+(cd frontend && npx playwright install chromium)
+node frontend/tests/workspace.mjs
+```
+
+通过 `P0_BROWSER_URL` 配置测试地址，可用 `P0_BROWSER_ARTIFACTS` 保存桌面和移动截图。GitHub Actions 的 `P0 regression` 分别运行浏览器回归和 Compose 恢复。

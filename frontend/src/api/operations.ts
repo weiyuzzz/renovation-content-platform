@@ -4,6 +4,7 @@ export const sourceNames: Record<DataSource, string> = { seed: '种子数据', m
 export interface IpOption {
   id: string
   canonical_name: string
+  can_write: boolean
 }
 
 const formatter = new Intl.DateTimeFormat('zh-CN', {

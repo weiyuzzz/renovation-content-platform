@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { contentApi, states, type IpOption, type ScriptRow, type State } from '../api/content'
-import { ApiError, errorMessage, type Session } from '../api/workspace'
+import { ApiError, errorMessage } from '../api/workspace'
 
-defineProps<{ session: Session }>()
 const emit = defineEmits<{ sessionExpired: [] }>()
 const items = ref<ScriptRow[]>([])
 const ips = ref<IpOption[]>([])
@@ -39,7 +38,7 @@ onMounted(load)
   <section class="content-area" aria-labelledby="scripts-title">
     <header class="directory-heading">
       <div><h1 id="scripts-title">脚本工坊</h1><p class="page-description">编写标准脚本，完成合规校验和审核定稿。</p></div>
-      <a v-if="session.user.roles.operator || session.user.roles.author" class="button primary" href="/scripts/new">新建脚本</a>
+      <a v-if="ips.some(item => item.can_write)" class="button primary" href="/scripts/new">新建脚本</a>
     </header>
     <div class="directory-surface">
       <form class="content-filters" @submit.prevent="load">

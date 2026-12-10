@@ -167,3 +167,10 @@ stateDiagram-v2
 | GET `/settings/audit` | 老板、操盘手查询。支持 `actor_id`、完整 `action`、`object_id`、起始包含和结束不包含的时间戳、`offset`。返回审计元数据。 |
 | GET `/migration/feishu/sample` | 操盘手下载 `fixture-v1` JSON 示例。 |
 | POST `/migration/feishu/preflight`、`/migration/feishu/apply` | `mapping_version=fixture-v1`。省略 `records` 读取内置 Mock，提供数组视为人工测试导入（每批最多 200 行）。报告含逐行问题、状态和按 IP 汇总。导入重新检查，任何错误拒绝整批。相同来源键和指纹重跑跳过，内容冲突拒绝。 |
+
+## 测试账号与 IP 授权
+
+- `GET /api/v1/mock/workspace/settings/users` 仅操盘手可读，返回测试账号、五类角色和 IP 选项。写操作需操盘手会话与 CSRF。
+- `POST /api/v1/mock/workspace/settings/users` 接收 `username`、`display_name`、`enabled`、`roles`、`ip_ids`。更新使用 `PUT /api/v1/mock/workspace/settings/users/{id}`，用 `expected_revision` 替代账号名。授权与启停变化随事务撤销账号全部会话。所见版本已改变时拒绝覆盖，完全相同的重试可安全返回。
+- `GET /api/v1/mock/workspace/accounts?all_accounts=true` 提供模拟登录页的可登录账号。原有默认角色快捷入口继续可用。
+- 脚本和对标读取的 IP 项增加 `can_write`。兼任老板和编导时仍只写入已授权 IP。授权变更审计提供启用状态、角色代码和 IP ID 的前后值。

@@ -16,6 +16,7 @@ export interface IpOption {
   avoid_topics: string[]
   must_topics: string[]
   weekly_minimum: number | null
+  can_write: boolean
 }
 export interface ScriptContent {
   content_provider: string | null

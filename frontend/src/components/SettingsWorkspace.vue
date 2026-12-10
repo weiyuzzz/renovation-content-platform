@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { ApiError, errorMessage, request, write, type Session } from '../api/workspace'
+import UserDirectory from './UserDirectory.vue'
+import { managedRoleNames, type AccessState } from '../api/users'
 import { chinaTime, downloadJson, sourceNames, type DataSource } from '../api/operations'
 
-type Section = 'words' | 'audit' | 'migration'
+type Section = 'users' | 'words' | 'audit' | 'migration'
 type Scope = 'general' | 'local_ads'
 interface Term { term: string; risk: 'high' | 'medium' | 'low'; category: 'absolute' | 'promise' | 'competitor'; platform_scope: Scope; enabled: boolean }
 interface Versions { active_version: number; versions: { version_no: number }[]; items: Term[] }
-interface AuditRow { id: string; display_name: string; action: string; object_type: string; object_id: string; created_at: string; outcome: string }
+interface AuditRow { id: string; display_name: string; action: string; object_type: string; object_id: string; created_at: string; outcome: string; access_change?: {before: AccessState | null; after: AccessState} }
 interface AuditData { items: AuditRow[]; users: { id: string; display_name: string }[]; has_more: boolean }
 interface Report {
   source: DataSource; mapping_version: string; counts: { ready: number; skipped: number; error: number }
@@ -20,7 +22,7 @@ const props = defineProps<{ session: Session; view: Section }>()
 const emit = defineEmits<{ sessionExpired: [] }>()
 const operator = computed(() => !!props.session.user.roles.operator)
 const auditAccess = computed(() => operator.value || !!props.session.user.roles.owner)
-const names = { words: '合规词库', audit: '操作审计', migration: '飞书迁移' }
+const names = { users: '用户与授权', words: '合规词库', audit: '操作审计', migration: '飞书迁移' }
 const riskNames = { high: '高风险', medium: '中风险', low: '低风险' }
 const scopeNames = { general: '通用', local_ads: '本地推' }
 const categoryNames = { absolute: '绝对化用语', promise: '功效承诺', competitor: '贬低同行' }
@@ -50,6 +52,12 @@ const busy = ref(false)
 const notice = ref('')
 const error = ref('')
 const visibleTerms = computed(() => (versions.value?.items ?? []).filter(term => !wordScope.value || term.platform_scope === wordScope.value))
+
+function describeAccess(state: AccessState) {
+  const roles = state.roles.map(role => managedRoleNames[role]).join('、') || '无角色'
+  const ips = state.ip_ids.map(id => ipNames.value[id] ?? id).join('、') || '无授权 IP'
+  return (state.enabled ? '启用' : '停用') + ' · ' + roles + ' · ' + ips
+}
 
 async function run(action: () => Promise<void>) {
   if (busy.value) return
@@ -97,6 +105,8 @@ async function loadAudit(page: number, params = auditQuery.value) {
   const query = new URLSearchParams(params)
   query.set('offset', String(page))
   auditData.value = await request<AuditData>('/settings/audit?' + query)
+  const profiles = await request<{ items: { id: string; canonical_name: string }[] }>('/ips')
+  ipNames.value = Object.fromEntries(profiles.items.map(ip => [ip.id, ip.canonical_name]))
   auditQuery.value = params
   offset.value = page
   loaded.value = true
@@ -169,11 +179,13 @@ onMounted(() => {
 <template>
   <section class="operations-workspace" :aria-busy="busy">
     <header class="page-title"><h1>{{ names[view] }}</h1>
-      <p v-if="view === 'words'">发布后的词库会用于后续检测，历史扫描仍引用当时的版本。</p>
+      <p v-if="view === 'users'">维护测试账号、角色和可访问的 IP 范围。</p>
+      <p v-else-if="view === 'words'">发布后的词库会用于后续检测，历史扫描仍引用当时的版本。</p>
       <p v-else-if="view === 'audit'">按操作者、操作、对象或时间查找测试环境的审计记录。</p>
       <p v-else>使用测试数据预检飞书映射，核对通过后导入脚本草稿。</p>
     </header>
     <nav class="operations-tabs" aria-label="系统设置">
+      <a v-if="operator" href="/settings/users" :aria-current="view === 'users' ? 'page' : undefined">用户与授权</a>
       <a href="/settings/words" :aria-current="view === 'words' ? 'page' : undefined">合规词库</a>
       <a v-if="auditAccess" href="/settings/audit" :aria-current="view === 'audit' ? 'page' : undefined">操作审计</a>
       <a v-if="operator" href="/settings/migration" :aria-current="view === 'migration' ? 'page' : undefined">飞书迁移</a>
@@ -182,7 +194,9 @@ onMounted(() => {
     <p v-if="notice" class="inline-message success" role="status">{{ notice }}</p>
     <p v-if="busy && !loaded && view !== 'migration'" role="status">正在加载…</p>
 
-    <template v-if="view === 'words'">
+    <UserDirectory v-if="view === 'users'" :session="session" @session-expired="emit('sessionExpired')" />
+
+    <template v-else-if="view === 'words'">
       <button v-if="error && !versions" class="button secondary" @click="run(() => loadWords())">重新加载</button>
       <template v-if="versions">
         <div class="operations-filters">
@@ -245,6 +259,11 @@ onMounted(() => {
           <div v-for="row in auditData.items" :key="row.id" class="operations-row operations-audit">
             <div><strong>{{ row.action }}</strong><p>{{ row.object_type }} · {{ row.object_id }}</p></div>
             <div>{{ row.display_name }} · {{ row.outcome === 'success' ? '成功' : row.outcome }}</div><time :datetime="row.created_at">{{ chinaTime(row.created_at) }}</time>
+            <details v-if="row.access_change" class="access-audit-detail">
+              <summary>授权变更</summary>
+              <p v-if="row.access_change.before">变更前　{{ describeAccess(row.access_change.before) }}</p>
+              <p>变更后　{{ describeAccess(row.access_change.after) }}</p>
+            </details>
           </div>
           <div v-if="offset || auditData.has_more" class="operations-actions">
             <button type="button" class="button secondary" :disabled="busy || !offset" @click="run(() => loadAudit(offset - 50))">上一页</button>

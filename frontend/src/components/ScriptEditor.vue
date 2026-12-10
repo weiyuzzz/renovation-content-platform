@@ -43,8 +43,9 @@ const form = ref({
   alternative_titles: { douyin: '', xiaohongshu: '', wechat_moments: '' },
 })
 const selectedIp = computed(() => ips.value.find(ip => ip.id === form.value.ip_id))
-const editableRole = computed(() => Boolean(props.session.user.roles.operator || props.session.user.roles.author))
-const canEdit = computed(() => editableRole.value && (!model.value || ['draft', 'changes_requested'].includes(model.value.status)))
+const writableIps = computed(() => ips.value.filter(ip => ip.can_write))
+const canWriteSelectedIp = computed(() => selectedIp.value?.can_write === true)
+const canEdit = computed(() => canWriteSelectedIp.value && (!model.value || ['draft', 'changes_requested'].includes(model.value.status)))
 const canReview = computed(() => Boolean(props.session.user.roles.operator && model.value?.status === 'pending_review'))
 const currentVersion = computed(() => model.value?.versions.find(version => version.version_no === model.value?.current_version_no))
 const currentScope = computed(() => scope.value === 'general' ? '通用' : '通用与本地推')
@@ -116,7 +117,7 @@ async function load() {
       syncForm(data)
       scope.value = data.check?.scope ?? 'general'
     } else {
-      form.value.ip_id = ips.value[0]?.id ?? ''
+      form.value.ip_id = writableIps.value[0]?.id ?? ''
       original.value = fingerprint()
     }
   } catch (failure) { problem(failure) }
@@ -236,7 +237,7 @@ onMounted(load)
           <button type="button" class="button secondary" :disabled="busy" @click="pendingAction = 'return'">退回修改</button>
           <button type="button" class="button primary" :disabled="busy" @click="run('approve')">通过定稿</button>
         </template>
-        <template v-else-if="model?.status === 'approved' && editableRole">
+        <template v-else-if="model?.status === 'approved' && canWriteSelectedIp">
           <button type="button" class="button secondary" @click="pendingAction = 'revise'">发起复修</button>
           <a v-if="session.user.roles.operator && currentVersion" class="button primary"
              :href="'/schedule?version=' + currentVersion.id">安排排期</a>
@@ -248,7 +249,8 @@ onMounted(load)
     <p v-if="loading" class="inline-message" role="status">正在读取脚本…</p>
     <p v-if="error" class="inline-message error editor-feedback" role="alert">{{ error }} <a v-if="displayScan?.matches.length" href="#compliance-scan">查看命中项</a></p>
     <p v-if="notice" class="inline-message success editor-feedback" role="status">{{ notice }}</p>
-    <template v-if="!loading && (model || (!scriptId && ips.length))">
+    <p v-if="!loading && !error && !scriptId && !writableIps.length" class="inline-message">当前账号没有可以编写脚本的 IP。</p>
+    <template v-if="!loading && (model || (!scriptId && writableIps.length))">
       <div v-if="pendingAction" class="directory-surface review-prompt">
         <label>{{ pendingAction === 'return' ? '退回原因' : '复修原因' }}<textarea v-model="reviewReason" rows="2" maxlength="2000"></textarea></label>
         <div class="editor-actions"><button class="button secondary" @click="pendingAction = null; reviewReason = ''">取消</button>
@@ -261,7 +263,7 @@ onMounted(load)
             <h2>脚本信息</h2>
             <div class="script-field-grid">
               <label>脚本标题<input v-model="form.title" maxlength="255"></label>
-              <label>所属 IP<select v-model="form.ip_id" :disabled="Boolean(model)"><option v-for="ip in ips" :key="ip.id" :value="ip.id">{{ ip.canonical_name }}</option></select></label>
+              <label>所属 IP<select v-model="form.ip_id" :disabled="Boolean(model)"><option v-for="ip in model ? ips : writableIps" :key="ip.id" :value="ip.id">{{ ip.canonical_name }}</option></select></label>
               <label v-for="key in before" :key="key">{{ fields[key] }}<input v-model="form[key]" maxlength="600"></label>
             </div>
           </section>

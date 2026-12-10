@@ -4,13 +4,14 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query, Request
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
-from sqlalchemy import select
+from sqlalchemy import case, select
 
 from app.api.mock_content import content_session
 from app.contracts.script import Scope
 from app.persistence import tables as db
 from app.services import scripting, word_library
 from app.services.common import DomainError, utc_naive
+from app.services.workspace_users import USER_ACTIONS, access_snapshot
 
 router = APIRouter(prefix="/mock/workspace", tags=["Mock settings"])
 
@@ -65,9 +66,12 @@ def audit_log(request: Request, actor_id: UUID | None = None, action: str = Quer
         if start and end and start >= end:
             raise DomainError(422, "INVALID_RANGE", "结束时间必须晚于开始时间。")
         audit = db.audit
+        access_event = audit.c.action.in_(USER_ACTIONS)
         statement = select(
             audit.c.id, audit.c.actor_id, db.user.c.display_name, audit.c.action, audit.c.object_type,
             audit.c.object_id, audit.c.created_at, audit.c.outcome,
+            case((access_event, audit.c.before_json), else_=None).label("access_before"),
+            case((access_event, audit.c.after_json), else_=None).label("access_after"),
         ).join(db.user, db.user.c.id == audit.c.actor_id).where(
             audit.c.seed_namespace == actor.seed_namespace, db.user.c.seed_namespace == actor.seed_namespace,
         )
@@ -85,9 +89,15 @@ def audit_log(request: Request, actor_id: UUID | None = None, action: str = Quer
         users = [dict(row) for row in connection.execute(select(db.user.c.id, db.user.c.display_name).where(
             db.user.c.seed_namespace == actor.seed_namespace,
         ).order_by(db.user.c.display_name, db.user.c.id)).mappings()]
-        return {"has_more": len(rows) > 50, "users": users, "items": [
-            {**row, "created_at": row["created_at"].replace(tzinfo=UTC)} for row in rows[:50]
-        ]}
+        items = []
+        for row in rows[:50]:
+            item = dict(row)
+            before, after = item.pop("access_before"), item.pop("access_after")
+            if after is not None:
+                item["access_change"] = {"before": access_snapshot(before) if before else None,
+                                         "after": access_snapshot(after)}
+            items.append({**item, "created_at": row["created_at"].replace(tzinfo=UTC)})
+        return {"has_more": len(rows) > 50, "users": users, "items": items}
 
 
 @router.get("/scripts/{script_id}/compliance-history")

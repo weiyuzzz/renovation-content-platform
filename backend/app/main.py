@@ -54,6 +54,7 @@ def create_app(settings: Settings | None = None, *, preview_database: URL | None
         from app.api.mock_migration import router as migration_router
         from app.api.mock_multipart import router as multipart_router
         from app.api.mock_settings import router as settings_router
+        from app.api.mock_users import router as users_router
         from app.api.mock_workspace import router as workspace_router
 
         @api.middleware("http")
@@ -64,6 +65,7 @@ def create_app(settings: Settings | None = None, *, preview_database: URL | None
             return response
 
         api.include_router(mock_router, prefix="/api/v1")
+        api.include_router(users_router, prefix="/api/v1")
         api.include_router(workspace_router, prefix="/api/v1")
         api.include_router(benchmark_router, prefix="/api/v1")
         api.include_router(migration_router, prefix="/api/v1")

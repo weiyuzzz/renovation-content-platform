@@ -17,7 +17,7 @@ interface Analysis {
 }
 type Status = 'pending' | 'scheduled' | 'discarded'
 interface Topic {
-  id: string; video_id: string; ip_name: string; title: string; description: string | null
+  id: string; video_id: string; target_ip_id: string; ip_name: string; title: string; description: string | null
   status: Status; scripts: { id: string; title: string }[]
 }
 interface Catalog { accounts: Account[]; videos: Video[]; ips: IpOption[]; has_more: boolean }
@@ -25,12 +25,13 @@ interface ImportResult { accounts_created: number; accounts_skipped: number; vid
 
 const props = defineProps<{ session: Session; view: 'benchmark' | 'topics' }>()
 const emit = defineEmits<{ sessionExpired: [] }>()
-const canEdit = computed(() => !!(props.session.user.roles.author || props.session.user.roles.operator))
 const canImport = computed(() => !!props.session.user.roles.operator)
 const topicStatuses: Record<Status, string> = { pending: '待写', scheduled: '已排期', discarded: '已废弃' }
 const catalog = ref<Catalog>()
 const topics = ref<Topic[]>([])
 const ips = ref<IpOption[]>([])
+const writableIps = computed(() => ips.value.filter(ip => ip.can_write))
+const canEdit = (id: string) => writableIps.value.some(ip => ip.id === id)
 const source = ref('')
 const accountId = ref('')
 const query = ref('')
@@ -238,7 +239,7 @@ onMounted(() => run(async () => {
         <article v-for="record in analyses" :key="record.id" class="operations-row">
           <div class="operations-heading">
             <h3>{{ record.hook_type }} · {{ ips.find(ip => ip.id === record.target_ip_id)?.canonical_name }}</h3>
-            <button v-if="canEdit" type="button" class="button secondary" :disabled="busy" @click="startTopic(record)">转为选题</button>
+            <button v-if="canEdit(record.target_ip_id)" type="button" class="button secondary" :disabled="busy" @click="startTopic(record)">转为选题</button>
           </div>
           <ol><li v-for="(step, index) in record.structure" :key="index">{{ step }}</li></ol>
           <p>叙事节奏　{{ record.tempo }}</p><p>转化动作　{{ record.conversion_action }}</p><p>拆解结论　{{ record.conclusion }}</p>
@@ -251,12 +252,12 @@ onMounted(() => run(async () => {
             </div>
           </form>
         </article>
-        <form v-if="canEdit && analysisReady && ips.length" class="operations-form operations-detail" @submit.prevent="saveAnalysis">
+        <form v-if="analysisReady && writableIps.length" class="operations-form operations-detail" @submit.prevent="saveAnalysis">
           <h3>新增拆解</h3>
           <div class="operations-filters">
             <label>目标 IP<select v-model="analysisForm.target_ip_id" required>
               <option value="" disabled>选择 IP</option>
-              <option v-for="ip in ips" :key="ip.id" :value="ip.id">{{ ip.canonical_name }}</option>
+              <option v-for="ip in writableIps" :key="ip.id" :value="ip.id">{{ ip.canonical_name }}</option>
             </select></label>
             <label>开头钩子<input v-model="analysisForm.hook_type" required maxlength="80"></label>
             <label>叙事节奏<input v-model="analysisForm.tempo" required maxlength="1000"></label>
@@ -311,11 +312,11 @@ onMounted(() => run(async () => {
             <a :href="'/benchmark#video-' + topic.video_id">查看来源拆解</a>
           </div>
           <div class="operations-actions">
-            <select v-if="canEdit" :aria-label="'修改选题状态 ' + topic.title" :value="topic.status" :disabled="busy"
+            <select v-if="canEdit(topic.target_ip_id)" :aria-label="'修改选题状态 ' + topic.title" :value="topic.status" :disabled="busy"
               @change="updateStatus($event, topic)">
               <option v-for="(text, status) in topicStatuses" :key="status" :value="status">{{ text }}</option>
             </select>
-            <button v-if="canEdit && !topic.scripts.length && topic.status !== 'discarded'" type="button"
+            <button v-if="canEdit(topic.target_ip_id) && !topic.scripts.length && topic.status !== 'discarded'" type="button"
               class="button primary" :disabled="busy" @click="openDraft(topic)">创建脚本草稿</button>
             <a v-for="script in topic.scripts" :key="script.id" :href="'/scripts/' + script.id">{{ script.title }}</a>
           </div>

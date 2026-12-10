@@ -23,7 +23,7 @@ const mode = computed(() => {
   if (path.value === '/schedule' || publicationId.value) return 'schedule'
   return path.value.startsWith('/scripts') ? 'scripts' : 'ips'
 })
-const settingsView = computed(() => path.value.endsWith('/audit') ? 'audit' : path.value.endsWith('/migration') ? 'migration' : 'words')
+const settingsView = computed(() => path.value.endsWith('/users') ? 'users' : path.value.endsWith('/audit') ? 'audit' : path.value.endsWith('/migration') ? 'migration' : 'words')
 const editingScript = computed(() => path.value.startsWith('/scripts/'))
 const scriptId = computed(() => editingScript.value && path.value !== '/scripts/new' ? path.value.split('/')[2] : undefined)
 const session = ref<Session | null>(null)
@@ -80,7 +80,7 @@ onMounted(async () => {
     <MaterialsLibrary v-else-if="mode === 'materials'" :session="session" @session-expired="signedOut" />
     <ScheduleCalendar v-else-if="mode === 'schedule'" :session="session" @session-expired="signedOut" />
     <ScriptEditor v-else-if="editingScript" :script-id="scriptId" :session="session" @session-expired="signedOut" />
-    <ScriptDirectory v-else-if="mode === 'scripts'" :session="session" @session-expired="signedOut" />
+    <ScriptDirectory v-else-if="mode === 'scripts'" @session-expired="signedOut" />
     <ProfileDirectory v-else :session="session" @session-expired="signedOut" />
   </WorkspaceShell>
 </template>

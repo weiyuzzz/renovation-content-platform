@@ -901,3 +901,120 @@ def test_migrated_draft_reaches_dashboard_through_review_and_publication(client)
     }).json()
     item, = [row for row in report["items"] if row["plan_id"] == plan_id]
     assert item["playback"] == {"1": {"views": "0"}, "3": {"views": "12"}, "7": {"views": "34"}}
+
+
+def test_managed_user_grants_roles_and_disable_take_effect_for_existing_sessions(client):
+    root = f"{BASE}/workspace"
+    users = f"{root}/settings/users"
+    assert client.get(users).status_code == 401
+    csrf = workspace_login(client, 1)
+    data = client.get(users).json()
+    assert {row["code"] for row in data["roles"]} == {"operator", "owner", "author", "advertiser", "lead_staff"}
+    ip_one, ip_two = [fixture_id("ip_account", i) for i in (1, 2)]
+    new_user = {"username": "mock_new_author", "display_name": "模拟授权编导", "enabled": True,
+                "roles": ["author"], "ip_ids": [ip_one]}
+    assert client.post(users, json=new_user).status_code == 403
+    created = client.post(users, headers=csrf, json=new_user)
+    assert created.status_code == 201
+    target = created.json()
+    assert "password_hash" not in target
+    key = target["id"]
+    assert client.post(users, headers=csrf, json=new_user).status_code == 409
+    assert key in {row["id"] for row in client.get(f"{root}/accounts?all_accounts=true").json()["items"]}
+
+    author_client = TestClient(client.app)
+    login = author_client.post(f"{root}/auth/login", json={"account_id": key})
+    assert login.status_code == 200
+    assert author_client.get(users).status_code == 403
+    assert [row["id"] for row in author_client.get(f"{root}/ips").json()["items"]] == [ip_one]
+    assert author_client.get(f"{root}/ips/{ip_two}").status_code == 404
+    file_one = f"{root}/materials/{fixture_id('material', 1)}/file"
+    file_two = f"{root}/materials/{fixture_id('material', 2)}/file"
+    assert author_client.get(file_one).status_code == 200
+    assert author_client.get(file_two).status_code == 404
+    body = {"display_name": new_user["display_name"], "enabled": True, "roles": ["author"],
+            "ip_ids": [ip_two], "expected_revision": target["revision"]}
+    assert client.put(f"{users}/{key}", headers=csrf, json={**body, "ip_ids": [
+        "ffffffff-ffff-4fff-8fff-ffffffffffff",
+    ]}).status_code == 422
+    changed = client.put(f"{users}/{key}", headers=csrf, json=body)
+    assert changed.status_code == 200 and changed.json()["session_revoked"]
+    assert author_client.get(f"{root}/auth/session").status_code == 401
+    assert author_client.get(file_one).status_code == 401
+    assert client.put(f"{users}/{key}", headers=csrf, json={**body, "ip_ids": [ip_one]}).status_code == 409
+    assert not client.put(f"{users}/{key}", headers=csrf, json=body).json()["session_revoked"]
+    assert author_client.post(f"{root}/auth/login", json={"account_id": key}).status_code == 200
+    assert author_client.get(file_one).status_code == 404
+    assert author_client.get(file_two).status_code == 200
+
+    body.update(expected_revision=changed.json()["revision"], roles=["owner"])
+    owner = client.put(f"{users}/{key}", headers=csrf, json=body).json()
+    assert owner["roles"] == ["owner"] and owner["session_revoked"]
+    assert author_client.get(f"{root}/ips").status_code == 401
+    login = author_client.post(f"{root}/auth/login", json={"account_id": key})
+    assert login.status_code == 200
+    assert len(author_client.get(f"{root}/ips").json()["items"]) == 11
+    assert author_client.put(f"{users}/{key}", headers={"X-CSRF-Token": login.json()["csrf_token"]},
+                             json=body).status_code == 403
+    body.update(expected_revision=owner["revision"], enabled=False)
+    disabled = client.put(f"{users}/{key}", headers=csrf, json=body)
+    assert disabled.status_code == 200 and disabled.json()["session_revoked"]
+    assert author_client.get(f"{root}/ips").status_code == 401
+    assert author_client.post(f"{root}/auth/login", json={"account_id": key}).status_code == 401
+    assert key not in {row["id"] for row in client.get(f"{root}/accounts?all_accounts=true").json()["items"]}
+
+    logs = client.get(f"{root}/settings/audit", params={"object_id": key}).json()["items"]
+    assert len(logs) == 4
+    grant_log = next(row for row in logs if row["access_change"]["before"] == {
+        "enabled": True, "roles": ["author"], "ip_ids": [ip_one],
+    })
+    assert grant_log["access_change"]["after"] == {"enabled": True, "roles": ["author"], "ip_ids": [ip_two]}
+    assert grant_log["actor_id"] == fixture_id("user", 1)
+    assert not {"before_json", "after_json", "password_hash", "reason"}.intersection(grant_log)
+
+
+def test_user_management_preserves_last_operator_and_production_has_no_route(client):
+    root = f"{BASE}/workspace"
+    endpoint = f"{root}/settings/users"
+    csrf = workspace_login(client, 1)
+    items = client.get(endpoint).json()["items"]
+    operators = [row for row in items if "operator" in row["roles"] and row["enabled"]]
+    first, second = operators
+    removed = client.put(f"{endpoint}/{second['id']}", headers=csrf, json={
+        "display_name": second["display_name"], "expected_revision": second["revision"],
+        "enabled": False, "roles": second["roles"], "ip_ids": second["ip_ids"],
+    })
+    assert removed.status_code == 200
+    last = client.put(f"{endpoint}/{first['id']}", headers=csrf, json={
+        "display_name": first["display_name"], "expected_revision": first["revision"],
+        "enabled": True, "roles": ["author"], "ip_ids": first["ip_ids"],
+    })
+    assert last.status_code == 409 and last.json()["error"]["code"] == "LAST_OPERATOR"
+    assert client.get(f"{root}/auth/session").status_code == 200
+    production = TestClient(create_app(config(environment="production")))
+    assert production.get(endpoint).status_code == 404
+
+
+def test_combined_owner_author_keeps_writes_inside_assigned_ips(client):
+    root = f"{BASE}/workspace"
+    csrf = workspace_login(client, 1)
+    first, second = [fixture_id("ip_account", i) for i in (1, 2)]
+    account = client.post(f"{root}/settings/users", headers=csrf, json={
+        "username": "mock_combined", "display_name": "模拟复合角色", "enabled": True,
+        "roles": ["owner", "author"], "ip_ids": [first],
+    }).json()
+    login = client.post(f"{root}/auth/login", json={"account_id": account["id"]})
+    assert login.status_code == 200
+    csrf = {"X-CSRF-Token": login.json()["csrf_token"]}
+    directory = client.get(f"{root}/scripts").json()
+    assert len(directory["ips"]) == 11
+    assert [row["id"] for row in directory["ips"] if row["can_write"]] == [first]
+    script = client.get(f"{root}/scripts/{fixture_id('script', 1)}").json()
+    content = {"title": "复合权限回归", "content": script["draft_content"]}
+    assert client.post(f"{root}/scripts", headers=csrf, json={**content, "ip_id": second}).status_code == 403
+    assert client.post(f"{root}/scripts", headers=csrf, json={**content, "ip_id": first}).status_code == 201
+    video = client.get(f"{root}/benchmark?limit=1").json()["videos"][0]["id"]
+    analysis = {"target_ip_id": second, "hook_type": "测试", "structure": ["开头"],
+                "tempo": "慢", "conversion_action": "无", "conclusion": "只读 IP"}
+    assert client.post(f"{root}/benchmark/videos/{video}/analyses",
+                       headers=csrf, json=analysis).status_code == 403

@@ -104,3 +104,5 @@ erDiagram
 - `benchmark_analysis.video_id` 指向对标视频，`topic.analysis_id` 指向拆解。`topic.target_ip_id` 沿用拆解目标 IP，新增 `script.topic_id` 引用沿用同一 IP。选题状态表示人工维护的选题进度。
 - `word_set.version_no` 最大值为当前版本。发布和恢复插入新的 `word_set` 及其完整 `forbidden_word` 集合，已有 `script_compliance_check.word_set_id` 始终指向原快照。删除通过新版省略对应词条完成。停用词条保存在快照中，自动扫描只载入启用词条。
 - 审计查询仅展示时间、操作者、操作、对象和结果。词库版本操作记录版本和词条数量，报告校验错误只带字段位置和错误码。
+
+测试账号管理复用 `user_account`、`user_role` 和 `user_ip_grant`。更新用当前公开账号配置的摘要作为并发校验值。权限与启停变更在同一事务内替换关联、删除该用户的 `mock_workspace_session` 并写入脱敏审计。此变更复用现有表结构。
