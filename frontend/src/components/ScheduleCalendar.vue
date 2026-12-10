@@ -177,7 +177,10 @@ onMounted(load)
                            :draggable="canSchedule && item.status === 'scheduled'" @dragstart="drag(item, $event)" @dragend="grabbed = ''">
                     <span>{{ readableTime(item.scheduled_at) }} · {{ states[item.status] }}</span>
                     <a :href="'/scripts/' + item.script_id">{{ item.title }}</a>
-                    <button v-if="canSchedule && item.status === 'scheduled'" class="button link" type="button" @click="startMove(item)">改期</button>
+                    <div class="schedule-item-actions">
+                      <button v-if="canSchedule && item.status === 'scheduled'" class="button link" type="button" @click="startMove(item)">改期</button>
+                      <a v-if="item.status === 'published' || canSchedule" class="button link" :href="'/schedule/' + item.id">{{ item.status === 'published' ? '查看发布' : '登记发布' }}</a>
+                    </div>
                   </article>
                 </td>
               </tr>
@@ -191,7 +194,10 @@ onMounted(load)
             <article v-for="item in onDay(date)" :key="item.id" class="schedule-item">
               <span>{{ readableTime(item.scheduled_at) }} · {{ ipName(item.ip_id) }} · {{ states[item.status] }}</span>
               <a :href="'/scripts/' + item.script_id">{{ item.title }} · v{{ item.version_no }}</a>
-              <button v-if="canSchedule && item.status === 'scheduled'" class="button link" type="button" @click="startMove(item)">改期</button>
+              <div class="schedule-item-actions">
+                <button v-if="canSchedule && item.status === 'scheduled'" class="button link" type="button" @click="startMove(item)">改期</button>
+                <a v-if="item.status === 'published' || canSchedule" class="button link" :href="'/schedule/' + item.id">{{ item.status === 'published' ? '查看发布' : '登记发布' }}</a>
+              </div>
             </article>
           </section>
         </div>

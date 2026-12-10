@@ -5,11 +5,13 @@ import WorkspaceShell from './components/WorkspaceShell.vue'
 import ProfileDirectory from './components/ProfileDirectory.vue'
 import ScriptDirectory from './components/ScriptDirectory.vue'
 import ScriptEditor from './components/ScriptEditor.vue'
+import PublicationDetail from './components/PublicationDetail.vue'
 import ScheduleCalendar from './components/ScheduleCalendar.vue'
 import { errorMessage, workspace, type Session } from './api/workspace'
 
 const path = ref(location.pathname)
-const mode = computed(() => path.value === '/schedule' ? 'schedule' : path.value.startsWith('/scripts') ? 'scripts' : 'ips')
+const publicationId = computed(() => path.value.startsWith('/schedule/') ? path.value.split('/')[2] : undefined)
+const mode = computed(() => (path.value === '/schedule' || publicationId.value) ? 'schedule' : path.value.startsWith('/scripts') ? 'scripts' : 'ips')
 const editingScript = computed(() => path.value.startsWith('/scripts/'))
 const scriptId = computed(() => editingScript.value && path.value !== '/scripts/new' ? path.value.split('/')[2] : undefined)
 const session = ref<Session | null>(null)
@@ -59,7 +61,8 @@ onMounted(async () => {
   <main v-if="checking" class="app-loading" role="status">正在连接工作台…</main>
   <LoginPage v-else-if="!session" @sign-in="signedIn" />
   <WorkspaceShell v-else :section="mode" :session="session" :signing-out="signingOut" :error="error" @logout="signOut">
-    <ScheduleCalendar v-if="mode === 'schedule'" :session="session" @session-expired="signedOut" />
+    <PublicationDetail v-if="publicationId" :plan-id="publicationId" :session="session" @session-expired="signedOut" />
+    <ScheduleCalendar v-else-if="mode === 'schedule'" :session="session" @session-expired="signedOut" />
     <ScriptEditor v-else-if="editingScript" :script-id="scriptId" :session="session" @session-expired="signedOut" />
     <ScriptDirectory v-else-if="mode === 'scripts'" :session="session" @session-expired="signedOut" />
     <ProfileDirectory v-else :session="session" @session-expired="signedOut" />

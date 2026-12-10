@@ -79,6 +79,21 @@ export interface Calendar {
   ips: IpOption[]; items: ScheduleItem[]; candidates: Candidate[]
 }
 
+export type Milestone = 1 | 3 | 7
+export interface PlaybackValues {
+  views: string | null
+  likes: string | null
+  comments: string | null
+  completion_rate: string | null
+  observed_at: string
+}
+export interface Publication {
+  plan: Omit<ScheduleItem, 'revision'> & { ip_name: string }
+  accounts: { id: string; handle: string }[]
+  video: { id: string; published_at: string; url: string; external_video_id: string | null; source: string; handle: string } | null
+  metrics: { milestone: Milestone; snapshot: (PlaybackValues & { source: string }) | null }[]
+}
+
 export const states: Record<State, string> = {
   draft: '草稿', pending_review: '待审核', changes_requested: '已退回', approved: '已定稿',
   scheduled: '已排期', published: '已发布',
@@ -102,6 +117,11 @@ export const contentApi = {
     request<Script>('/scripts/' + encodeURIComponent(id) + '/transitions', write('POST', body, csrf)),
   words: (scope: Scope) => request<{ word_version: number; items: { term: string; risk: Risk; platform_scope: Scope }[] }>(
     '/compliance/words?' + new URLSearchParams({ scope })),
+  publication: (id: string) => request<Publication>('/schedule/' + encodeURIComponent(id) + '/publication'),
+  registerPublication: (id: string, body: object, csrf: string) =>
+    request('/schedule/' + encodeURIComponent(id) + '/publication', write('POST', body, csrf)),
+  savePlayback: (id: string, milestone: Milestone, body: PlaybackValues, csrf: string) =>
+    request('/published-videos/' + encodeURIComponent(id) + '/metrics/' + milestone, write('PUT', body, csrf)),
   calendar: (start: string, end: string) => request<Calendar>('/schedule?' + new URLSearchParams({ start, end })),
   place: (version_id: string, scheduled_at: string, csrf: string) =>
     request('/schedule', write('POST', { version_id, scheduled_at }, csrf)),

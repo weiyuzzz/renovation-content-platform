@@ -3,7 +3,7 @@ from datetime import timedelta
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import select
@@ -11,12 +11,14 @@ from sqlalchemy import select
 from app.api.mock_access import mock_transaction
 from app.api.mock_workspace import workspace_session
 from app.contracts.script import DraftUpdate, ScanRequest, Scope, ScriptCommand, ScriptDraft
+from app.external.douyin import PlaybackEntry, PublicationEntry
 from app.persistence import tables as db
 from app.services import scripting
 from app.services.common import DomainError, utc_naive
-from app.services.publication import reschedule, schedule
+from app.services.publication import record_playback, register, reschedule, schedule
 
 router = APIRouter(prefix="/mock/workspace", tags=["Mock content operations"])
+MILESTONES = (1, 3, 7)
 
 
 class NewSchedule(BaseModel):
@@ -134,3 +136,76 @@ def create_schedule(body: NewSchedule, request: Request):
 def move_schedule(plan_id: UUID, body: ScheduleMove, request: Request):
     with content_session(request) as (connection, actor):
         return reschedule(connection, actor, str(plan_id), body.scheduled_at, body.expected_revision)
+
+
+@router.get("/schedule/{plan_id}/publication")
+def publication_detail(plan_id: UUID, request: Request):
+    with content_session(request) as (connection, actor):
+        namespace = actor.seed_namespace
+        plan = connection.execute(select(
+            db.plan.c.id, db.plan.c.status, db.plan.c.scheduled_at, db.plan.c.ip_id,
+            db.version.c.title, db.version.c.version_no, db.version.c.script_id,
+            db.ip.c.canonical_name.label("ip_name"),
+        ).select_from(db.plan.join(db.version, db.version.c.id == db.plan.c.version_id)
+                      .join(db.ip, db.ip.c.id == db.plan.c.ip_id)).where(
+            db.plan.c.id == str(plan_id), db.plan.c.seed_namespace == namespace,
+            db.version.c.seed_namespace == namespace, db.ip.c.seed_namespace == namespace,
+        )).mappings().one_or_none()
+        if plan is None or plan["status"] not in ("scheduled", "published"):
+            raise DomainError(404, "NOT_FOUND", "找不到此排期。")
+        scripting.require_access(actor, plan["ip_id"])
+        accounts = []
+        if "operator" in actor.roles and plan["status"] == "scheduled":
+            accounts = [dict(row) for row in connection.execute(select(
+                db.platform_account.c.id, db.platform_account.c.handle,
+            ).where(
+                db.platform_account.c.ip_id == plan["ip_id"], db.platform_account.c.seed_namespace == namespace,
+                db.platform_account.c.platform == "douyin", db.platform_account.c.active.is_(True),
+            ).order_by(db.platform_account.c.handle)).mappings()]
+        video = connection.execute(select(
+            db.video.c.id, db.video.c.published_at, db.video.c.url, db.video.c.source,
+            db.platform_account.c.handle, db.external_ref.c.external_id.label("external_video_id"),
+        ).select_from(db.video.join(
+            db.platform_account, db.platform_account.c.id == db.video.c.platform_account_id,
+        ).outerjoin(db.external_ref, (
+            (db.external_ref.c.internal_id == db.video.c.id)
+            & (db.external_ref.c.namespace == db.video.c.platform_account_id)
+            & (db.external_ref.c.provider == "douyin") & (db.external_ref.c.object_type == "video")
+            & (db.external_ref.c.seed_namespace == namespace)
+        ))).where(
+            db.video.c.plan_id == plan["id"], db.video.c.seed_namespace == namespace,
+            db.platform_account.c.seed_namespace == namespace,
+        )).mappings().one_or_none()
+        snapshots = {}
+        if video:
+            rows = connection.execute(select(
+                db.metric.c.milestone, db.metric.c.observed_at, db.metric.c.source,
+                db.metric.c.views, db.metric.c.likes, db.metric.c.comments, db.metric.c.completion_rate,
+            ).where(db.metric.c.video_id == video["id"], db.metric.c.seed_namespace == namespace)).mappings()
+            for row in rows:
+                # Decimal strings preserve both BIGINT counters and fractional rates in browser clients.
+                snapshots[row["milestone"]] = {
+                    **row, "observed_at": row["observed_at"].isoformat() + "Z",
+                    **{key: str(row[key]) if row[key] is not None else None
+                       for key in ("views", "likes", "comments", "completion_rate")},
+                }
+        return {
+            "plan": {**plan, "scheduled_at": plan["scheduled_at"].isoformat() + "Z"}, "accounts": accounts,
+            "video": {**video, "published_at": video["published_at"].isoformat() + "Z"} if video else None,
+            "metrics": [{"milestone": day, "snapshot": snapshots.get(day)} for day in MILESTONES],
+        }
+
+
+@router.post("/schedule/{plan_id}/publication", status_code=201)
+def register_publication(plan_id: UUID, body: PublicationEntry, request: Request, response: Response):
+    with content_session(request) as (connection, actor):
+        result = register(connection, actor, str(plan_id), body)
+        if result["replayed"]:
+            response.status_code = 200
+        return result
+
+
+@router.put("/published-videos/{video_id}/metrics/{milestone}")
+def save_playback(video_id: UUID, milestone: int, body: PlaybackEntry, request: Request):
+    with content_session(request) as (connection, actor):
+        return record_playback(connection, actor, str(video_id), milestone, body)

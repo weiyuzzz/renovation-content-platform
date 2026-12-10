@@ -324,3 +324,77 @@ def test_script_compliance_review_versions_and_scheduling(client, data_engine):
         assert cx.scalar(select(db.audit.c.id).where(
             db.audit.c.object_id == item["id"], db.audit.c.action == "publication.reschedule",
         ))
+
+
+def test_workspace_publication_and_playback(client, data_engine):
+    root = f"{BASE}/workspace"
+
+    def sign_in(number):
+        reply = client.post(f"{root}/auth/login", json={"account_id": fixture_id("user", number)})
+        assert reply.status_code == 200
+        return {"X-CSRF-Token": reply.json()["csrf_token"]}
+
+    fixture = load_fixture("publication.json")
+    operator = sign_in(1)
+    available = client.get(f"{root}/schedule", params={
+        "start": "2026-12-07T00:00:00+08:00", "end": "2026-12-14T00:00:00+08:00",
+    }).json()
+    candidate = available["candidates"][0]
+    plan = client.post(f"{root}/schedule", headers=operator, json={
+        "version_id": candidate["version_id"], "scheduled_at": fixture["scheduled_at"],
+    })
+    assert plan.status_code == 201
+    url = f"{root}/schedule/{plan.json()['id']}/publication"
+    pending = client.get(url)
+    assert pending.headers["X-Integration-Mode"] == "mock"
+    assert pending.json()["metrics"] == [{"milestone": day, "snapshot": None} for day in (1, 3, 7)]
+    assert pending.json()["plan"]["title"] == candidate["title"]
+    assert pending.json()["video"] is None
+    entry = {**fixture["entry"], "platform_account_id": pending.json()["accounts"][0]["id"]}
+    assert client.post(url, json=entry).status_code == 403
+
+    owner = sign_in(2)
+    assert client.get(url).json()["accounts"] == []
+    assert client.post(url, headers=owner, json=entry).status_code == 403
+    scoped_responses = set()
+    for author in (3, 4):
+        sign_in(author)
+        visible = client.get(f"{root}/ips").json()["items"]
+        expected = 200 if candidate["ip_id"] in {ip["id"] for ip in visible} else 404
+        assert client.get(url).status_code == expected
+        scoped_responses.add(expected)
+    assert 404 in scoped_responses
+
+    operator = sign_in(1)
+    posted = client.post(url, headers=operator, json=entry)
+    assert posted.status_code == 201
+    retry = client.post(url, headers=operator, json=entry)
+    assert retry.status_code == 200 and retry.json()["replayed"]
+    video = client.get(url).json()
+    assert video["plan"]["status"] == "published"
+    assert video["video"]["external_video_id"] == entry["external_video_id"]
+    assert video["video"]["source"] == "manual"
+    playback_url = f"{root}/published-videos/{posted.json()['id']}/metrics"
+    for day in (1, 3, 7):
+        assert client.put(f"{playback_url}/{day}", headers=operator, json=fixture["playback"]).status_code == 200
+    corrected = {**fixture["playback"], "views": "9223372036854775807", "completion_rate": "0.00001"}
+    assert client.put(f"{playback_url}/7", headers=operator, json=corrected).status_code == 200
+    assert client.put(f"{playback_url}/7", headers=operator, json=corrected).json()["replayed"]
+    first, third, seventh = [item["snapshot"] for item in client.get(url).json()["metrics"]]
+    assert first["views"] == third["views"] == "0"
+    assert all(snapshot["likes"] is None for snapshot in (first, third, seventh))
+    assert seventh["views"] == "9223372036854775807"
+    assert seventh["completion_rate"] == "0.00001"
+    owner = sign_in(2)
+    assert client.put(f"{playback_url}/7", headers=owner, json=fixture["playback"]).status_code == 403
+    with data_engine.connect() as cx:
+        corrections = cx.execute(select(db.audit.c.before_json, db.audit.c.after_json).where(
+            db.audit.c.action == "playback.record",
+            db.audit.c.object_id == select(db.metric.c.id).where(
+                db.metric.c.video_id == posted.json()["id"], db.metric.c.milestone == 7,
+            ).scalar_subquery(),
+        )).mappings().all()
+    assert len(corrections) == 2
+    correction, = (row for row in corrections if row["before_json"] is not None)
+    assert correction["before_json"]["views"] == 0
+    assert correction["after_json"]["views"] == 9223372036854775807

@@ -94,3 +94,16 @@ stateDiagram-v2
 ## 脚本主线开发接口
 
 在 `/api/v1/mock/workspace` 下增加 `GET/POST /scripts`、`GET/PUT /scripts/{id}`、`POST /scripts/{id}/compliance`、`POST /scripts/{id}/transitions`、`GET /compliance/words`、`GET/POST /schedule`、`PATCH /schedule/{id}`。沿用开发会话、IP 范围和 CSRF 校验。草稿写入和流转带 `expected_revision`。提交内重新检测，锁定不可变快照。高风险、中风险无说明返回 409 并附检测结果；记录和审计同步落库。定稿后排期携带当前版本 ID，改期只能操作未发布记录。
+
+
+### 开发工作台发布详情
+
+以下路径均以 `/api/v1/mock/workspace` 开头，沿用开发会话、IP 权限和写入 CSRF。写入仅限操盘手。发布登记只记录已在人工作业中发布的视频。
+
+| 方法与路径 | 契约 |
+| --- | --- |
+| `GET /schedule/{plan_id}/publication` | 返回 `plan, accounts, video, metrics`。已发布成片含内部 ID、抖音外部视频 ID、账号、链接、实际发布时间和来源。未发布时 `video=null`。账号选项只在操盘手打开未发布排期时返回。 |
+| `POST /schedule/{plan_id}/publication` | 提交 `platform_account_id, external_video_id, url, published_at`。首次 201，原请求重试 200，冲突 409。同一事务推进脚本及排期状态并写入审计。 |
+| `PUT /published-videos/{video_id}/metrics/{milestone}` | 节点为 1、3、7。提交 `observed_at, views, likes, comments, completion_rate`。计数接受整数或十进制整数字符串，完播率按 0–1 比例。观察时间早于发布返回 422。相同内容重试不重复写更正日志。 |
+
+时间输入须带时区，读取以 UTC 返回，页面使用北京时间。按 1、3、7 固定顺序返回 `metrics`，`snapshot=null` 表示整个节点待回填。快照里的数值使用十进制字符串避免浏览器截断大整数，`null` 表示指标未提供，`"0"` 表示实际零值。真实统计窗口待 Q05 确认。
