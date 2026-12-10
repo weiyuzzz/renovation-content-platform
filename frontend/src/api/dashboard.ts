@@ -1,4 +1,4 @@
-import type { Milestone } from './content'
+import type { Milestone, ScriptRow } from './content'
 import { request } from './workspace'
 
 export interface DayCounts {
@@ -19,15 +19,35 @@ export interface DashboardItem {
   playback: Partial<Record<Milestone, { views: string | null }>>
 }
 
+export interface PlaybackTotal {
+  milestone: Milestone
+  views: string | null
+  recorded: number
+}
+
+interface CapacityRow {
+  ip_id: string
+  ip_name: string
+  planned: number
+  published: number
+  weekly_minimum: number | null
+  status: 'evaluated' | 'incomplete' | 'paused'
+  below_minimum: boolean | null
+  below_attainment: boolean | null
+}
+
 export interface Dashboard {
   ips: { id: string; canonical_name: string }[]
   start: string
   end: string
   planned: number
   published: number
-  playback: { milestone: Milestone; views: string | null; recorded: number }[]
+  playback: PlaybackTotal[]
   days: DayCounts[]
   items: DashboardItem[]
+  pending_reviews: ScriptRow[]
+  comparison: { ip_id: string; ip_name: string; planned: number; published: number; playback: PlaybackTotal[] }[]
+  capacity: { start: string; end: string; complete: boolean; rows: CapacityRow[] }[]
 }
 
 export const milestoneNames: Record<Milestone, string> = { 1: '首日', 3: '三日', 7: '七日' }

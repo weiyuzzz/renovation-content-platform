@@ -457,3 +457,73 @@ def test_dashboard_filters_by_beijing_plan_and_publication_days(client, data_eng
     assert fixture_id("ip_account", 2) not in allowed
     assert all(item["ip_id"] in allowed for item in result["items"])
     assert client.get(url, params={**next_day, "ip_id": fixture_id("ip_account", 2)}).status_code == 404
+
+
+def test_dashboard_comparison_pending_and_capacity_follow_ip_scope(client):
+    root = f"{BASE}/workspace"
+    reply = client.post(f"{root}/auth/login", json={"account_id": fixture_id("user", 1)})
+    operator = {"X-CSRF-Token": reply.json()["csrf_token"]}
+    first_ip = fixture_id("ip_account", 1)
+    second_ip = fixture_id("ip_account", 2)
+    for ip_id in (first_ip, second_ip):
+        draft = client.get(f"{root}/scripts", params={"ip_id": ip_id, "status": "draft"}).json()["items"][0]
+        script = client.get(f"{root}/scripts/{draft['id']}").json()
+        command = client.post(f"{root}/scripts/{draft['id']}/transitions", headers=operator,
+                              json={"action": "submit", "expected_revision": script["revision"]})
+        assert command.status_code == 200
+        assert command.json()["status"] == "pending_review"
+
+    span = {"start": "2026-07-06", "end": "2026-07-12"}
+    full = client.get(f"{root}/dashboard", params=span).json()
+    assert {row["ip_id"] for row in full["pending_reviews"]} == {first_ip, second_ip}
+    assert sum(row["planned"] for row in full["comparison"]) == full["planned"]
+    assert sum(row["published"] for row in full["comparison"]) == full["published"]
+    for position, node in enumerate(full["playback"]):
+        cohort = [row["playback"][position] for row in full["comparison"]]
+        assert sum(slot["recorded"] for slot in cohort) == node["recorded"]
+        assert sum(int(slot["views"] or "0") for slot in cohort) == int(node["views"] or "0")
+    assert full["capacity"][0]["complete"]
+    assert len(full["capacity"][0]["rows"]) == len(full["comparison"])
+
+    assert client.post(f"{root}/auth/login", json={"account_id": fixture_id("user", 3)}).status_code == 200
+    visible = client.get(f"{root}/dashboard", params=span).json()
+    assert [row["ip_id"] for row in visible["pending_reviews"]] == [first_ip]
+    assert second_ip not in {row["ip_id"] for row in visible["comparison"]}
+    assert second_ip not in {row["ip_id"] for row in visible["capacity"][0]["rows"]}
+    scoped = client.get(f"{root}/dashboard", params={**span, "ip_id": first_ip}).json()
+    assert [row["ip_id"] for row in scoped["comparison"]] == [first_ip]
+    assert [row["ip_id"] for row in scoped["capacity"][0]["rows"]] == [first_ip]
+    assert scoped["comparison"][0]["playback"] == scoped["playback"]
+    assert client.get(f"{root}/dashboard", params={**span, "ip_id": second_ip}).status_code == 404
+
+
+def test_weekly_capacity_flags_are_independent_and_require_complete_weeks():
+    from datetime import date
+    from app.services.analytics import capacity_week
+
+    monday = date(2026, 7, 6)
+    sunday = date(2026, 7, 12)
+    today = date(2026, 7, 13)
+    profiles = [
+        {"id": "boundary", "canonical_name": "Boundary", "weekly_minimum": 6, "status": "active"},
+        {"id": "under", "canonical_name": "Under", "weekly_minimum": 5, "status": "active"},
+        {"id": "no-plan", "canonical_name": "No plan", "weekly_minimum": 1, "status": "active"},
+        {"id": "paused", "canonical_name": "Paused", "weekly_minimum": 2, "status": "paused"},
+        {"id": "no-limit", "canonical_name": "No limit", "weekly_minimum": None, "status": "active"},
+    ]
+    counts = {
+        (monday, "boundary"): {"planned": 5, "published": 4},
+        (monday, "under"): {"planned": 5, "published": 3},
+        (monday, "no-limit"): {"planned": 2, "published": 0},
+    }
+    week = capacity_week(monday, sunday, today, monday, profiles, counts)
+    assert week["complete"]
+    flags = {row["ip_id"]: (row["below_minimum"], row["below_attainment"]) for row in week["rows"]}
+    assert flags == {
+        "boundary": (True, False), "under": (False, True), "no-plan": (True, None),
+        "paused": (None, None), "no-limit": (None, True),
+    }
+    for end, now in ((date(2026, 7, 11), today), (sunday, sunday)):
+        unfinished = capacity_week(monday, end, now, monday, profiles, counts)
+        assert not unfinished["complete"]
+        assert all(row["below_minimum"] is None and row["below_attainment"] is None for row in unfinished["rows"])

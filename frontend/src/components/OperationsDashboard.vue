@@ -2,6 +2,7 @@
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
 import { states, type Milestone } from '../api/content'
 import { milestones, milestoneNames, readDashboard, type Dashboard, type DashboardItem } from '../api/dashboard'
+import DashboardOperations from './DashboardOperations.vue'
 import { ApiError, errorMessage } from '../api/workspace'
 
 const DashboardTrend = defineAsyncComponent(() => import('./DashboardTrend.vue'))
@@ -121,16 +122,19 @@ onUnmounted(() => pending?.abort())
         <dl class="dashboard-totals">
           <div><dt>排期</dt><dd>{{ data.planned }}<small> 条</small></dd></div>
           <div><dt>实际发布</dt><dd>{{ data.published }}<small> 条</small></dd></div>
+          <div><dt><a href="#pending-title">当前待审核</a></dt><dd>{{ data.pending_reviews.length }}<small> 条</small></dd></div>
         </dl>
         <dl class="dashboard-playback">
           <div v-for="slot in data.playback" :key="slot.milestone">
             <dt>{{ milestoneNames[slot.milestone] }}播放</dt>
             <dd>{{ slot.views === null ? '—' : number(slot.views) }}</dd>
-            <dd class="dashboard-coverage">{{ slot.recorded }} / {{ data.published }} 条成片有值</dd>
+            <dd class="dashboard-coverage">{{ data.published ? slot.recorded + ' / ' + data.published + ' 条成片有值' : '暂无发布' }}</dd>
           </div>
         </dl>
         <p class="dashboard-note">播放量归入实际发布日。三个节点分别汇总已回填的播放量。</p>
       </section>
+
+      <DashboardOperations :data="data" />
 
       <section class="directory-surface dashboard-panel" aria-labelledby="trend-title">
         <div class="dashboard-panel-header">

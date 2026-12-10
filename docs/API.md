@@ -116,3 +116,8 @@ stateDiagram-v2
 - `planned` 按排期时间，`published` 按实际发布时间。各自按日期汇总至 `days`，无活动的日期返回 0。
 - `playback` 按选定周期内实际发布的成片归组，从已有 1/3/7 日快照独立统计。节点含 `milestone, views, recorded`。当无已填播放量时 `views=null`。计数和汇总播放量保留十进制字符串，实际零值为 `"0"`。覆盖率分母为 `published`。
 - `items` 包含计划或实际时间命中范围的去重排期、定稿版本、状态及已保存的播放量。节点没有快照时省略对应键，已存快照但未填写播放量时其 `views=null`。详情可通过内部 `plan_id` 打开，测试来源和实际观察时间在发布详情中显示。
+
+
+同一接口另返回 `pending_reviews`（当前待审清单，随 IP 筛选），`comparison`（每个可见且选中的 IP 的周期计划数、实际发布数及各节点覆盖量），以及 `capacity`（筛选范围触及的北京时间自然周）。产能周输出 `start, end, complete, rows`。不完整或尚未结束的周只返回区间内计数。
+
+产能行含 `planned, published, weekly_minimum, status, below_minimum, below_attainment`。计划条数低于当前档案下限、实际数/计划数严格低于 80% 分别提示。暂停或周不完整返回未判定。无下限时下限提示为 `null`，零排期时达成率提示为 `null`。这是开发试算，正式口径见 Q12。
