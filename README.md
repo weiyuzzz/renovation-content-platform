@@ -92,3 +92,10 @@ Invoke-RestMethod http://127.0.0.1:8000/api/v1/mock/feishu/scripts -Headers $moc
 ### 开发素材库
 
 开发工作台 `/materials` 使用现有测试身份。宿主机运行后端时，通过 `APP_MOCK_MATERIAL_DIRECTORY` 指向单独的私有开发目录，`APP_FFMPEG_BINARY` 可指定 FFmpeg 可执行文件，默认从 `PATH` 查找 `ffmpeg`。Compose 的 API 容器已安装 FFmpeg，开发素材保存在独立命名卷。使用现有 Alembic/种子初始化流程应用素材标签迁移；已有脚本和素材记录可继续读取。数据库种子重置只处理数据库行，上传文件的清理策略待确认。
+
+
+### 开启开发 MinIO 分片
+
+在本地 `.env` 中设置 `MATERIAL_MINIO_ENDPOINT=http://minio:9000`、`MINIO_ROOT_USER` 和 `MINIO_ROOT_PASSWORD`，可选 `MATERIAL_MINIO_BUCKET`，默认 `content-materials-dev`。运行 `docker compose --profile assets up --build`，并按已有迁移／种子流程升级数据库。接入本机 MinIO 时，后端使用 `APP_MINIO_ENDPOINT`、`APP_MINIO_ACCESS_KEY`、`APP_MINIO_SECRET_KEY`、`APP_MINIO_BUCKET`。初次上传可创建开发私有桶。目标运行环境可预置私有桶和专用服务账号。浏览器使用安全来源（HTTPS 或 localhost）计算 SHA-256。
+
+相同 IP、素材类型和原文件可在最近一次开始后的 24 小时内重复选择以续传。过期任务再次选择时会重新建立上传；无人继续的暂存分片清理由存储生命周期管理。正式运维需配置和验证该规则。

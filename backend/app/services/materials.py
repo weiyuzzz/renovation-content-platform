@@ -17,7 +17,7 @@ def labels(values):
 
 
 def can_open(row):
-    return row["processing_state"] == "ready" and bool(row["object_key"])
+    return row["archived_at"] is None and row["processing_state"] == "ready" and bool(row["object_key"])
 
 
 def describe(row):
@@ -26,6 +26,7 @@ def describe(row):
     return {
         "id": row["id"], "ip_id": row["ip_id"], "kind": row["kind"], "filename": row["filename"],
         "mime": row["mime"], "bytes": row["bytes"], "state": row["processing_state"],
+        "archived": row["archived_at"] is not None, "provider": row["provider"],
         "file_url": f"{root}/file" if readable else None,
         "thumbnail_url": f"{root}/thumbnail" if readable else None,
     }
@@ -87,7 +88,7 @@ def replace_script_links(connection, actor, script_id, ip_id, references):
         records = connection.execute(select(db.material).where(
             db.material.c.id.in_(new), db.material.c.ip_id == ip_id,
             db.material.c.seed_namespace == actor.seed_namespace,
-        )).mappings().all()
+        ).order_by(db.material.c.id).with_for_update()).mappings().all()
         if len(records) != len(new) or any(record["id"] not in old and not can_open(record) for record in records):
             raise DomainError(422, "INVALID_MATERIAL", "请选择当前 IP 下有可用文件的素材。")
     connection.execute(delete(table).where(*scope))
@@ -102,10 +103,11 @@ def replace_script_links(connection, actor, script_id, ip_id, references):
     return True
 
 
-def list_materials(connection, actor, ip_ids, ip_id, kind, query, filter_tags, ready_only, page, page_size):
+def list_materials(connection, actor, ip_ids, ip_id, kind, query, filter_tags, ready_only, page, page_size, archived=False):
     item = db.material
     namespace = actor.seed_namespace
     filters = [item.c.seed_namespace == namespace, item.c.ip_id.in_([ip_id] if ip_id else ip_ids)]
+    filters.append(item.c.archived_at.is_not(None) if archived else item.c.archived_at.is_(None))
     if kind:
         filters.append(item.c.kind == kind)
     if ready_only:
@@ -141,3 +143,31 @@ def list_materials(connection, actor, ip_ids, ip_id, kind, query, filter_tags, r
         "items": [{**describe(row), "tags": tags[row["id"]], "references": counts.get(row["id"], 0)}
                   for row in rows],
     }
+
+
+def references(connection, actor, material_id, ip_id):
+    namespace = actor.seed_namespace
+    script, version, draft, frozen = db.script, db.version, db.script_material, db.version_material
+    common = (script.c.seed_namespace == namespace, script.c.ip_id == ip_id)
+    draft_rows = connection.execute(select(
+        script.c.id.label("script_id"), script.c.title, draft.c.usage_position,
+    ).join(script, script.c.id == draft.c.script_id).where(
+        *common, draft.c.seed_namespace == namespace, draft.c.material_id == material_id,
+    ).order_by(script.c.title, script.c.id)).mappings()
+    items = [{**row, "version_no": None} for row in draft_rows]
+    frozen_rows = connection.execute(select(
+        script.c.id.label("script_id"), version.c.title, frozen.c.usage_position, version.c.version_no,
+    ).select_from(frozen.join(version, version.c.id == frozen.c.version_id).join(
+        script, script.c.id == version.c.script_id,
+    )).where(*common, frozen.c.seed_namespace == namespace, version.c.seed_namespace == namespace,
+             frozen.c.material_id == material_id).order_by(script.c.title, script.c.id, version.c.version_no.desc())).mappings()
+    return items + [dict(row) for row in frozen_rows]
+
+
+def is_referenced(connection, actor, material_id):
+    for table in (db.script_material, db.version_material):
+        if connection.scalar(select(table.c.material_id).where(
+            table.c.material_id == material_id, table.c.seed_namespace == actor.seed_namespace,
+        ).limit(1).with_for_update()) is not None:
+            return True
+    return False

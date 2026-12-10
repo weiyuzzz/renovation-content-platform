@@ -98,6 +98,15 @@ material = scoped_table(
     "material", parent("ip_id", "ip_account"), field("kind", 16), field("filename", 255),
     field("mime", 100), Column("bytes", BigInteger), field("provider", 24),
     field("object_key", 512, nullable=True), field("processing_state", 24),
+    Column("archived_at", DateTime),
+)
+material_upload = scoped_table(
+    "material_upload", parent("actor_id", "user_account"), parent("ip_id", "ip_account"),
+    field("fingerprint", 64), field("kind", 16), field("filename", 255), field("mime", 100),
+    Column("size", BigInteger, nullable=False), Column("hashes", JSON, nullable=False),
+    Column("tags", JSON, nullable=False), field("multipart_id", 512), field("status", 16),
+    Column("expires_at", DateTime, nullable=False),
+    UniqueConstraint("actor_id", "ip_id", "kind", "fingerprint", name="uq_material_upload_fingerprint"),
 )
 material_tag = scoped_table(
     "material_tag_link", parent("material_id", "material", primary=True),

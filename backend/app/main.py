@@ -27,6 +27,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     api = FastAPI(title="家装多IP内容投放管理平台", version="0.1.0", lifespan=lifespan)
     api.state.settings = config
+    api.state.object_store = None
     api.state.check_database = config.check_database
     api.include_router(health_router, prefix="/api/v1")
 
@@ -45,6 +46,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         from app.api.mock import router as mock_router
         from app.api.mock_content import router as content_router
         from app.api.mock_material import router as material_router
+        from app.api.mock_multipart import router as multipart_router
         from app.api.mock_workspace import router as workspace_router
 
         @api.middleware("http")
@@ -58,6 +60,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         api.include_router(workspace_router, prefix="/api/v1")
         api.include_router(content_router, prefix="/api/v1")
         api.include_router(material_router, prefix="/api/v1")
+        api.include_router(multipart_router, prefix="/api/v1")
+        if config.minio_endpoint:
+            from app.core.object_store import ObjectStore
+            api.state.object_store = ObjectStore(config)
     return api
 
 

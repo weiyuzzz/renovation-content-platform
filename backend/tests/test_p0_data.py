@@ -605,3 +605,103 @@ def test_workspace_material_upload_search_and_revision_snapshots(data_engine, tm
         assert client.get(f"{root}/materials", params={"q": "工地测试"}).json()["total"] == 0
         assert client.put(f"{root}/materials/{material}/tags", json={"tags": ["测试"]},
                           headers={"X-CSRF-Token": outsider.json()["csrf_token"]}).status_code == 403
+
+
+def test_multipart_resume_rejects_changed_parts_and_completes_once(client, tmp_path):
+    from hashlib import sha256
+    from io import BytesIO
+    from math import ceil
+
+    from app.contracts.multipart import PART_BYTES
+
+    class InMemoryStore:
+        def __init__(self):
+            self.received = {}
+            self.assembled = None
+            self.thumbnail = None
+
+        def begin(self, key, mime):
+            return "test-upload-id"
+
+        def exists(self, key, thumbnail=False):
+            return (self.thumbnail if thumbnail else self.assembled) is not None
+
+        def parts(self, key, upload_id):
+            return [{"PartNumber": number, "ETag": "test-etag", "Size": len(data)}
+                    for number, data in sorted(self.received.items())]
+
+        def put_part(self, key, upload_id, number, data):
+            self.received[number] = data
+
+        def finish(self, key, upload_id, parts):
+            self.assembled = b"".join(self.received[part["PartNumber"]] for part in parts)
+
+        def read(self, key):
+            return {"Body": BytesIO(self.assembled)}
+
+        def put_thumbnail(self, key, filename):
+            self.thumbnail = filename.read_bytes()
+
+    client.app.state.object_store = s3 = InMemoryStore()
+    upload_url = f"{BASE}/workspace/material-uploads"
+    reply = client.post(f"{BASE}/workspace/auth/login", json={"account_id": fixture_id("user", 1)})
+    csrf = {"X-CSRF-Token": reply.json()["csrf_token"]}
+    first = b"\x89PNG\r\n\x1a\n" + bytes(PART_BYTES - 8)
+    second = b"end"
+    body = {
+        "kind": "image", "ip_id": fixture_id("ip_account", 1), "filename": "resume.png",
+        "mime": "image/png", "size": len(first) + len(second), "tags": ["测试素材"],
+        "hashes": [sha256(item).hexdigest() for item in (first, second)],
+    }
+    assert len(body["hashes"]) == ceil(body["size"] / PART_BYTES)
+    ticket = client.post(upload_url, headers=csrf, json=body).json()
+    assert ticket["received"] == []
+    path = f"{upload_url}/{ticket['id']}"
+    assert client.put(f"{path}/parts/1", headers=csrf, content=first).status_code == 204
+    assert client.post(f"{path}/complete", headers=csrf).status_code == 409
+    assert client.put(f"{path}/parts/2", headers=csrf, content=b"bad").status_code == 422
+    resumed = client.post(upload_url, headers=csrf, json=body).json()
+    assert resumed["id"] == ticket["id"] and resumed["received"] == [1]
+    assert client.put(f"{path}/parts/2", headers=csrf, content=second).status_code == 204
+
+    def thumbnail(binary, source, destination, mime):
+        assert source.stat().st_size == body["size"]
+        destination.write_bytes(b"thumb")
+
+    with patch("app.core.media_store.thumbnail", side_effect=thumbnail) as generate:
+        assert client.post(f"{path}/complete", headers=csrf).json() == {"id": ticket["id"]}
+        assert client.post(f"{path}/complete", headers=csrf).json() == {"id": ticket["id"]}
+        generate.assert_called_once()
+    assert s3.thumbnail == b"thumb"
+    asset = client.get(f"{BASE}/workspace/materials", params={"q": "resume.png"}).json()["items"][0]
+    assert asset["provider"] == "minio" and asset["bytes"] == body["size"]
+
+
+def test_bulk_tags_reverse_references_and_archive_guard(client, data_engine):
+    root = f"{BASE}/workspace"
+    response = client.post(f"{root}/auth/login", json={"account_id": fixture_id("user", 1)})
+    csrf = {"X-CSRF-Token": response.json()["csrf_token"]}
+    referenced, spare = fixture_id("material", 1), fixture_id("material", 50)
+    url = f"{root}/materials"
+    listing = client.get(f"{url}/{referenced}/references").json()["items"]
+    assert any(row["version_no"] is not None for row in listing)
+    assert any(row["version_no"] is None for row in listing)
+    with data_engine.begin() as connection:
+        connection.execute(db.script_material.delete().where(db.script_material.c.material_id == referenced))
+    assert client.put(f"{url}/{referenced}/archive", headers=csrf, json={"archived": True}).status_code == 409
+    inputs = {"material_ids": [referenced, spare], "tags": ["验收"]}
+    assert client.put(f"{url}/tags/batch", headers=csrf, json=inputs).json()["updated"] == 2
+    assert client.put(f"{url}/tags/batch", headers=csrf, json=inputs).json()["updated"] == 0
+    tagged = client.get(url, params={"tags": ["验收", "施工现场"]}).json()
+    assert referenced in {item["id"] for item in tagged["items"]}
+    assert client.put(f"{url}/{spare}/archive", headers=csrf, json={"archived": True}).status_code == 200
+    assert client.get(url, params={"q": "mock-metadata-50"}).json()["total"] == 0
+    assert client.get(url, params={"q": "mock-metadata-50", "archived": True}).json()["items"][0]["id"] == spare
+    assert client.put(f"{url}/tags/batch", headers=csrf, json={**inputs, "tags": ["应回滚"]}).status_code == 409
+    assert client.get(url, params={"tags": ["应回滚"]}).json()["total"] == 0
+    assert client.put(f"{url}/{spare}/archive", headers=csrf, json={"archived": False}).status_code == 200
+    assert client.get(url, params={"q": "mock-metadata-50"}).json()["total"] == 1
+
+    outsider = client.post(f"{root}/auth/login", json={"account_id": fixture_id("user", 4)})
+    assert outsider.status_code == 200
+    assert client.get(f"{url}/{referenced}/references").status_code == 404

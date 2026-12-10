@@ -26,6 +26,10 @@ services:
       APP_ENVIRONMENT: development
       APP_ENABLE_MOCK_DATA: ${ENABLE_MOCK_DATA:-false}
       APP_MOCK_MATERIAL_DIRECTORY: /srv/materials
+      APP_MINIO_ENDPOINT: ${MATERIAL_MINIO_ENDPOINT:-}
+      APP_MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-}
+      APP_MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-}
+      APP_MINIO_BUCKET: ${MATERIAL_MINIO_BUCKET:-content-materials-dev}
       APP_DB_HOST: db
       APP_DB_USER: ${MYSQL_USER:-content_app}
       APP_DB_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in the local .env}

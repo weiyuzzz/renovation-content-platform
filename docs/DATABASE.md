@@ -95,3 +95,6 @@ erDiagram
 
 
 开发迁移 `20261211_material_tags` 增加 `material_tag_link(material_id,label)` 组合主键和标签查询索引。当前为素材级文本标签，使用 NFKC、去空白和大小写归一，分类维度及标签主表保留原设计。私有本地存储使用内部素材 ID 作为目录键，存放原件、JPEG 缩略图；夹具用 `fixture` 来源。版本关联复用 `version_material`，草稿改动不修改旧版本关联。
+
+
+迁移 `20261212_material_multipart` 增加 `material.archived_at`、`material_upload`。上传表保存操作者、IP、类型、文件指纹、大小、分片 SHA-256、MinIO Upload ID、状态和有效期，`(actor_id,ip_id,kind,fingerprint)` 唯一。任务 ID 在合并通过后复用为素材 ID。对象键为 `materials/{id}/original` 与 `materials/{id}/thumbnail.jpg`。归档只是数据库状态，保留对象以支持恢复。

@@ -19,6 +19,10 @@ class Settings(BaseSettings):
     db_name: str | None = None
     mock_material_directory: Path | None = None
     ffmpeg_binary: str = "ffmpeg"
+    minio_endpoint: str = ""
+    minio_access_key: SecretStr | None = None
+    minio_secret_key: SecretStr | None = None
+    minio_bucket: str = "content-materials-dev"
 
     @property
     def database_url(self) -> URL | None:

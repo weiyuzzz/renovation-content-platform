@@ -136,3 +136,17 @@ stateDiagram-v2
 | `POST /scripts`、`PUT /scripts/{id}` | 可选 `materials: [{material_id,usage_position}]`，省略时保留旧引用，空列表清空草稿引用。更新按 `expected_revision` 原子保存。读取返回当前草稿与各版本自己的引用；提交后冻结版本引用。 |
 
 本轮开发使用私有本地目录。生产对象存储和分片协议继续按 R06 设计。
+
+
+### 开发 MinIO 分片与素材管理
+
+`/api/v1/mock/workspace/material-uploads` 下的接口要求开发会话，写请求需 CSRF，仅操盘手可管理自己的上传任务。
+
+| 方法与路径 | 契约 |
+| --- | --- |
+| `POST /material-uploads` | 提交 `ip_id,kind,filename,mime,size,tags,hashes`。按 8 MiB 依次分片，`hashes` 为每片 SHA-256。返回 `id,part_size,received,status`。相同归属、文件和会话账号可重新选择原文件以继续任务。 |
+| `GET /material-uploads/{id}` | 读取任务，`received` 以 MinIO 确认的分片为准。 |
+| `PUT /material-uploads/{id}/parts/{number}` | 发送单片原始字节，从 1 开始编号。校验长度及 SHA-256，成功返回 204。 |
+| `POST /material-uploads/{id}/complete` | 集齐分片后合并，校验文件并生成缩略图，返回素材 ID。相同任务重试保持幂等。 |
+
+素材列表新增 `archived` 筛选，默认看在用素材，响应中的 `multipart` 表示是否配置 MinIO。 `PUT /materials/tags/batch` 传 `material_ids,tags`，单批最多 50 条，追加并归一去重，整批事务提交。 `GET /materials/{id}/references` 返回有权查看的脚本、草稿用途或版本号。 `PUT /materials/{id}/archive` 传 `archived: true/false`，可以恢复，存在草稿或历史版本引用时归档返回 409。
