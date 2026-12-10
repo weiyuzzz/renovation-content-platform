@@ -1,0 +1,89 @@
+# P0 数据库设计
+
+以下为完整 P0 逻辑模型。首个 Alembic revision `20261210_p0_data` 已实现开发数据、Mock 导入及人工发布依赖的 24 张表；此表结构可用于前期开发，未列入 revision 的字段、索引和服务以各任务验收推进。MySQL 8 使用 InnoDB、`utf8mb4`、UTC `DATETIME(6)`；API 按 RFC 3339 交换时间，按约定业务时区处理日历与统计。业务 ID 由应用生成 UUID，存为 ASCII `CHAR(36)`；平台标识按原字符串区分大小写。下表 `?` 表示可空，`UQ` 表示唯一约束，`FK` 为数据库外键。业务实体共有 `id`、`created_at` 和 `updated_at`，不可变快照与事件仅需创建时间。
+
+## ER 图
+
+```mermaid
+erDiagram
+    user_account ||--o{ user_session : opens
+    user_account ||--o{ user_role : has
+    role ||--o{ user_role : grants
+    user_account ||--o{ user_ip_grant : has
+    ip_account ||--o{ user_ip_grant : scopes
+    ip_account ||--o{ platform_account : binds
+    ip_account ||--o{ script : owns
+    script ||--o{ script_version : submits
+    script ||--o{ script_review : records
+    script_version ||--o{ script_review : targets
+    script ||--o{ script_material : drafts
+    script_version ||--o{ version_material : snapshots
+    material ||--o{ script_material : referenced
+    material ||--o{ version_material : retained
+    ip_account ||--o{ material : authorizes
+    material ||--o| material_upload : uploads
+    material ||--o{ material_tag_link : labels
+    material_tag ||--o{ material_tag_link : labels
+    word_set ||--o{ forbidden_word : contains
+    word_set ||--o{ compliance_check : evaluates
+    script ||--o{ compliance_check : scanned
+    benchmark_account ||--o{ benchmark_video : publishes
+    benchmark_video ||--o{ benchmark_analysis : analyzed
+    ip_account o|--o{ benchmark_analysis : targets
+    benchmark_analysis ||--o{ topic : inspires
+    topic o|--o{ script : inspires
+    ip_account ||--o{ publish_plan : schedules
+    script_version ||--o{ publish_plan : pins
+    publish_plan ||--o| published_video : registers
+    published_video ||--o{ video_metric_snapshot : observes
+    import_batch ||--o{ import_row : tracks
+    user_account o|--o{ audit_log : operates
+```
+
+`external_ref` 对接多类内部对象，由应用在同一事务验证资源类型与存在性。图中省略创建人、配置项、外部标识和审计目标的通用关系。投放、消耗、线索、成交表进入后续阶段设计，预期均通过内部成片 ID 接续。
+
+## 数据字典
+
+| 表 | 核心字段、类型与约束 |
+| --- | --- |
+| `user_account` | `username VARCHAR(80) UQ`，`password_hash VARCHAR(255)?`（仅外部绑定者可空），`display_name VARCHAR(100)`，`enabled BOOL`；停用立即撤销会话。 |
+| `user_session` | `token_hash BINARY(32) UQ`、`user_id FK`、`expires_at DATETIME(6)`、`revoked_at?`。保存散列，按用户与到期时间索引。 |
+| `role` | `code VARCHAR(40) UQ`、`name VARCHAR(80)`、`enabled BOOL`。动作权限采用服务端受控角色表；D11 确认一期可配置细度。 |
+| `user_role` / `user_ip_grant` | `(user_id, role_id)` 和 `(user_id, ip_id)` 各为复合主键及 FKs。 |
+| `ip_account` | `canonical_name VARCHAR(100) UQ`、`positioning/voice/audience TEXT`、`avoid_topics/must_topics JSON`、`owner_id FK?`、`status VARCHAR(20)`（active, paused, incubating）、`weekly_minimum SMALLINT UNSIGNED?`、`revision INT`。 |
+| `platform_account` | `ip_id FK`、`platform VARCHAR(24)`、`handle VARCHAR(150)?`、`display_name VARCHAR(120)?`、`active BOOL`。账号平台键由 external_ref 绑定；凭据不入该表。 |
+| `script` | `ip_id FK`、`topic_id FK?`、`title VARCHAR(255)`、`draft_content JSON`、`status VARCHAR(24)`、`current_version_no INT?`、`revision INT`、`created_by FK`；索引 `(ip_id,status,updated_at,id)`。 |
+| `script_version` | `script_id FK`、`version_no INT`、`title VARCHAR(255)`、`content JSON`、`submitted_by FK`、`submitted_at`、`compliance_check_id FK`；UQ `(script_id,version_no)`，发布和审核使用不可变记录。 |
+| `script_review` | `script_id FK`、`version_id FK`、`actor_id FK`、`from_status/to_status VARCHAR(24)`、`action VARCHAR(24)`、`reason TEXT?`、`created_at`。版本必须属于该脚本。 |
+| `material` | `ip_id FK`、`kind VARCHAR(16)`（video, image, cover）、`provider VARCHAR(24)`、`bucket VARCHAR(128)`、`object_key VARCHAR(512)`、`object_version VARCHAR(128)?`、`filename VARCHAR(255)`、`mime VARCHAR(100)`、`bytes BIGINT UNSIGNED`、`duration_ms INT UNSIGNED?`、`width/height INT UNSIGNED?`、`thumbnail_key VARCHAR(512)?`、`processing_state VARCHAR(20)`、`archived_at?`。UQ `(provider,bucket,object_key)`。 |
+| `material_upload` | `material_id FK UQ`、`actor_id FK`、`multipart_id VARCHAR(512)`、`expected_bytes BIGINT UNSIGNED`、`expires_at`、`status VARCHAR(16)`；临时上传记录受同一 IP 授权，存储只在完成后可引用。 |
+| `material_tag` / `material_tag_link` | 标签 `dimension VARCHAR(24)` + `name VARCHAR(100)` UQ；关联 `(material_id,tag_id)` 复合主键，两端 FK，标签反查索引。授权 IP 取素材归属，不从标签推导。 |
+| `script_material` / `version_material` | `(script_id,material_id)` 与 `(version_id,material_id)` 各为复合主键，`usage_position VARCHAR(120)?`；素材 FK 限制删除。前者是草稿引用，后者是提交时不可变引用。引用次数按关联脚本去重计算（草稿与历史版本同脚本计一次）。 |
+| `word_set` / `forbidden_word` | `word_set` 含 `version_no INT UQ`、`created_by FK`；词项 `word_set_id FK`、`term/normalized_term VARCHAR(160)`、`category VARCHAR(24)`、`risk VARCHAR(12)`、`platform_scope VARCHAR(16)`，UQ `(word_set_id,normalized_term,platform_scope)`。词库变更创建新版本。 |
+| `compliance_check` | `script_id FK`、`word_set_id FK`、`actor_id FK`、`scope VARCHAR(16)`、`content_hash BINARY(32)`、`result JSON`、`outcome VARCHAR(16)`、`medium_reason TEXT?`、`created_at`。结果保留字段路径、匹配位置、严重度与词条标识。 |
+| `benchmark_account` | `platform VARCHAR(24)`、`name VARCHAR(150)`、`follower_count BIGINT UNSIGNED?`、`direction/notes TEXT?`、`maintainer_id FK`。 |
+| `benchmark_video` | `account_id FK`、`url VARCHAR(2048)`、`views/likes/comments BIGINT UNSIGNED?`、`collected_at`、`source VARCHAR(20)`（manual, import, integration），平台稳定标识走映射。 |
+| `benchmark_analysis` | `video_id FK`、`hook_type VARCHAR(80)`、`structure JSON`、`tempo/conversion_action/conclusion TEXT`、`target_ip_id FK?`、`author_id FK`。 |
+| `topic` | `analysis_id FK`、`title VARCHAR(255)`、`description TEXT?`、`status VARCHAR(16)`（pending, scheduled, discarded）、`target_ip_id FK?`。 |
+| `publish_plan` | `ip_id FK`、`version_id FK`、`scheduled_at`、`status VARCHAR(16)`、`revision INT`；索引 `(ip_id,scheduled_at,id)`。归属 IP 须与该版本脚本一致。 |
+| `published_video` | `plan_id FK UQ`、`platform_account_id FK`、`published_at`、`url VARCHAR(2048)`、`registered_by FK`、`source VARCHAR(16)`；内部 `id` 与平台视频 ID 分开。投放意向列待 D01 确认。 |
+| `video_metric_snapshot` | `video_id FK`、`milestone TINYINT UNSIGNED`（1/3/7）、`observed_at`、`views/likes/comments BIGINT UNSIGNED?`、`completion_rate DECIMAL(6,5)?`（0 到 1）、`source VARCHAR(16)`、`recorded_by FK`；UQ `(video_id,milestone)`。更正留审计。 |
+| `external_ref` | `provider VARCHAR(24)`、`namespace VARCHAR(128)`（例如飞书表或抖音账号命名空间）、`object_type VARCHAR(24)`、`external_id VARCHAR(191)`、`internal_id CHAR(36)`；UQ `(provider,namespace,object_type,external_id)`；索引 `(object_type,internal_id)`；字符串用区分大小写的校对规则。 |
+| `import_batch` / `import_row` | 批次 `source VARCHAR(24)`、`file_hash BINARY(32)`、`mapping_version VARCHAR(40)`、`status VARCHAR(20)`、`actor_id FK`、`counts JSON`。行 `batch_id FK`、`row_no INT`、`source_key VARCHAR(191)`、`status VARCHAR(20)`、`internal_id CHAR(36)?`、`errors JSON?`；UQ `(batch_id,row_no)`；目标幂等依赖外部映射。 |
+| `system_setting` | `key VARCHAR(100) UQ`、`value JSON`、`updated_by FK`、`revision INT`；仅存允许修改的业务设置，例如经确认的统计时区。 |
+| `audit_log` | `occurred_at`、`actor_id FK?`（系统事件可空）、`ip_id FK?`、`object_type VARCHAR(32)`、`object_id CHAR(36)?`、`action VARCHAR(64)`、`outcome VARCHAR(16)`、`before_json/after_json JSON?`、`reason TEXT?`、`request_id VARCHAR(64)`。按时间、对象、IP 索引；只追加，凭据与敏感内容脱敏。 |
+
+## 模板 JSON 结构
+
+`draft_content` 与版本 `content` 共享 [11 字段契约](PRD-P0.md#标准脚本字段)。主体、开头、中段、结尾、内容提供方、施工阶段与封面标题用字符串；`compliance_checklist` 用人工核查条目数组，`platform_copy` 用 `douyin/xiaohongshu/wechat_moments` 字符串对象，`alternative_titles` 用同键名的字符串数组对象，`video_tag_references` 用字符串数组。存储前由 Pydantic 校验形状。飞书旧字段按版本映射，无法转换的行进入错误报告。
+
+## 完整性与删除
+
+跨表归属由数据库 FK 与服务事务共同校验。每个已提交版本包含提交时的素材引用，现有草稿改动不能改变历史。记录归档优先，限制删除有依赖的版本、IP、成片与素材。对象、日志和派生资源按确认的保留策略处理。看板使用索引完成限定窗口查询，数据量超出验证负载再评估汇总表。
+
+
+## 开发数据的实现边界
+
+`seed_dataset` 保存版本标识，Mock HTTP 事务持共享锁，初始化和重置持写锁。开发数据表的 `seed_namespace` 为空时属于独立数据，重置不会匹配该记录；若未标记记录仍通过 FK 引用种子数据，数据库阻止相关删除且整批回滚。测试素材的 `provider=fixture`，只有三条记录关联二进制文件。可靠的历史审计、完整角色权限与生产表优化随业务任务完成。
+
+`external_ref.payload_hash` 用于导入与人工发布的相同内容重试。Mock 竞品、手工输入与基准种子来源命名空间独立。人工发布写入内部成片 ID、抖音外部 ID、排期与脚本状态和审计日志，作为同一事务提交。

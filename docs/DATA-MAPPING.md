@@ -1,0 +1,38 @@
+# P0 数据与外部字段映射
+
+当前数据集标识为 `p0-demo-v1`。以下映射以 V1.0 字段名称与开发 DTO 为依据。真实列名、数据类型、授权和平台指标语义等待甲方样本核对。标为“待确认”的内容可用于开发验证，不能作为真实迁移的合同。
+
+| 来源 | 模拟字段和来源键 | 内部目标 | 真实字段／语义 |
+| --- | --- | --- | --- |
+| 飞书多维表格 | `source_key`，示例 `mock-feishu-row-001` | `external_ref` 的 `provider/namespace/object_type/external_id` 唯一键，映射 `script.id` | 真实表与记录标识、跨表去重规则待确认 Q01 |
+| 飞书 IP/人员 | `ip_key`，示例 `mock-ip-01`；导入操作者来自开发用户 | `external_ref` 中测试 IP 映射、`script.ip_id`、`created_by` | IP 档案和人员 ID 映射、历史署名待确认 Q01/Q02 |
+| 飞书脚本 | `title`、`content` | `script.title`、`script.draft_content`，导入起始状态为草稿 | 标题、旧状态、附件、版本和必填规则待确认 Q02 |
+| 竞品账号 | `source_key, platform, name, follower_count, direction, notes` | `benchmark_account` 与独立外部映射，来源为 `mock` 或 `manual` | 爬虫源账号键、抓取时间和稳定身份待确认 Q03 |
+| 竞品视频 | `source_key, account_key, url, views, likes, comments, collected_at` | `benchmark_video`、归属对标账号和映射；允许指标为 `null` | URL 规范、视频 ID、时间窗、采集字段和素材权限待确认 Q03 |
+| 抖音发布 | `platform_account_id, external_video_id, url, published_at` | `published_video` 用内部 ID，外部 ID 按账号命名空间映射 | 外部视频 ID、账号口径、标题变化及重复发布待确认 Q04/Q06 |
+| 抖音播放 | `milestone, observed_at, views, likes, comments, completion_rate` | `video_metric_snapshot` 唯一键 `(video_id,milestone)`；0 是记录值，`null` 表示未知 | 首/三/七日截止时间、回填更正和指标精度待确认 Q05 |
+| 千川 / 本地推 | `advertiser_external_id, campaign_external_id, published_video_id` | `CampaignVideoReference` 草案，通过内部成片 ID 关联 | 实际平台、ID、广告报表与操作字段待确认 Q07。当前无广告数据或操作实现。 |
+| 测试素材 | `provider=fixture`、`object_key`、`kind/mime/bytes` | `material` 测试媒体记录；没有文件的条目明确标 `metadata_only` 或 `failed` | MinIO 桶、对象版本和真实媒体规则待确认 Q08 |
+| 审计 | 操作者、动作、对象、结果、请求键和前后值 | `audit_log`；基线包含提交、审核、发布、播放回填和词条事件 | 生产审计留存与可见矩阵继续按 V1.0 与 D11 确认 |
+
+## 飞书 11 字段
+
+| 原文列名 | 开发 DTO 字段 | 当前开发形状 |
+| --- | --- | --- |
+| 内容提供方 | `content_provider` | 文本或空 |
+| 施工阶段 | `construction_phase` | 文本或空 |
+| 主体内容 | `main_content` | 文本或空 |
+| 内容开头 | `opening` | 文本或空 |
+| 中段内容 | `middle` | 文本或空 |
+| 内容结尾 | `ending` | 文本或空 |
+| 违禁词核查表 | `compliance_checklist` | 人工核查文本数组 |
+| 多平台发布文案 | `platform_copy` | 抖音、小红书、朋友圈键名到文本或空 |
+| 封面标题参考 | `cover_title_reference` | 文本或空 |
+| 分平台备选标题 | `alternative_titles` | 同上三个渠道键名到标题数组 |
+| 视频标签参考 | `video_tag_references` | 文本标签数组 |
+
+开发 DTO 固定 11 键并拒绝额外字段，内容必填及真实列类型等待 Q02。模拟导入按来源键识别原样重试，同键异内容返回冲突；整批回滚，测试不产生残缺写入。真实数据到位后，首先更新本页、数据字典和 API，补充迁移对账及真实来源适配器，再更新业务规则中确有差异的部分。
+
+## 开发前提和来源隔离
+
+`seed_namespace` 标识本次模拟数据及在模拟流程中新写入的记录。重置按该标识清理并重建，其他记录不进入清理条件。竞品的种子、Mock 批次与人工 JSON 批次使用独立来源命名空间，便于检查各条通路。飞书为 Mock 读入；抖音人工流程记录 `source=manual`，同时 API 明示 `mode=mock`。

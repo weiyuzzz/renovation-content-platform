@@ -1,0 +1,144 @@
+from sqlalchemy import (
+    JSON, BigInteger, Boolean, CheckConstraint, Column, DateTime, ForeignKey,
+    Integer, Numeric, String, Table, Text, UniqueConstraint, func,
+)
+
+from sqlalchemy.dialects import mysql
+
+from app.core.database import Base
+
+metadata = Base.metadata
+
+
+def field(name, length, *, nullable=False):
+    return Column(name, String(length), nullable=nullable)
+
+
+def parent(name, table, *, nullable=False, primary=False):
+    return Column(name, String(36), ForeignKey(f"{table}.id"), nullable=nullable, primary_key=primary)
+
+
+def scoped_table(name, *columns, composite=False):
+    identity = [] if composite else [Column("id", String(36), primary_key=True)]
+    return Table(
+        name, metadata, *identity, *columns,
+        Column("seed_namespace", String(32), index=True),
+        Column("created_at", DateTime, nullable=False, server_default=func.now()),
+    )
+
+
+seed_dataset = Table("seed_dataset", metadata, Column("name", String(32), primary_key=True))
+role = scoped_table("role", field("code", 40), field("name", 80), UniqueConstraint("code"))
+user = scoped_table(
+    "user_account", field("username", 80), field("display_name", 100),
+    field("password_hash", 255, nullable=True), Column("enabled", Boolean, nullable=False),
+    UniqueConstraint("username"),
+)
+ip = scoped_table(
+    "ip_account", field("canonical_name", 100), Column("positioning", Text, nullable=False),
+    Column("voice", Text, nullable=False), Column("audience", Text, nullable=False),
+    Column("avoid_topics", JSON, nullable=False), Column("must_topics", JSON, nullable=False),
+    parent("owner_id", "user_account", nullable=True), field("status", 20),
+    Column("weekly_minimum", Integer), UniqueConstraint("canonical_name"),
+)
+user_role = scoped_table(
+    "user_role", parent("user_id", "user_account", primary=True),
+    parent("role_id", "role", primary=True), composite=True,
+)
+ip_grant = scoped_table(
+    "user_ip_grant", parent("user_id", "user_account", primary=True),
+    parent("ip_id", "ip_account", primary=True), composite=True,
+)
+platform_account = scoped_table(
+    "platform_account", parent("ip_id", "ip_account"), field("platform", 24),
+    field("handle", 150), Column("active", Boolean, nullable=False), UniqueConstraint("platform", "handle"),
+)
+benchmark_account = scoped_table(
+    "benchmark_account", field("platform", 24), field("name", 150), Column("follower_count", BigInteger),
+    Column("direction", Text), Column("notes", Text), parent("maintainer_id", "user_account"),
+    field("source", 16),
+)
+benchmark_video = scoped_table(
+    "benchmark_video", parent("account_id", "benchmark_account"), field("url", 2048),
+    Column("views", BigInteger), Column("likes", BigInteger), Column("comments", BigInteger),
+    Column("collected_at", DateTime, nullable=False), field("source", 16),
+)
+analysis = scoped_table(
+    "benchmark_analysis", parent("video_id", "benchmark_video"), parent("target_ip_id", "ip_account"),
+    parent("author_id", "user_account"), field("hook_type", 80), Column("structure", JSON, nullable=False),
+    Column("tempo", Text, nullable=False), Column("conversion_action", Text, nullable=False),
+    Column("conclusion", Text, nullable=False),
+)
+topic = scoped_table(
+    "topic", parent("analysis_id", "benchmark_analysis"), parent("target_ip_id", "ip_account"),
+    field("title", 255), Column("description", Text), field("status", 16),
+)
+script = scoped_table(
+    "script", parent("ip_id", "ip_account"), parent("topic_id", "topic", nullable=True),
+    parent("created_by", "user_account"), field("title", 255), Column("draft_content", JSON, nullable=False),
+    field("status", 24), Column("current_version_no", Integer), Column("revision", Integer, nullable=False),
+)
+version = scoped_table(
+    "script_version", parent("script_id", "script"), Column("version_no", Integer, nullable=False),
+    field("title", 255), Column("content", JSON, nullable=False), parent("submitted_by", "user_account"),
+    Column("submitted_at", DateTime, nullable=False), UniqueConstraint("script_id", "version_no"),
+)
+review = scoped_table(
+    "script_review", parent("script_id", "script"), parent("version_id", "script_version"),
+    parent("actor_id", "user_account"), field("from_status", 24), field("to_status", 24),
+    field("action", 24), Column("reason", Text),
+)
+material = scoped_table(
+    "material", parent("ip_id", "ip_account"), field("kind", 16), field("filename", 255),
+    field("mime", 100), Column("bytes", BigInteger), field("provider", 24),
+    field("object_key", 512, nullable=True), field("processing_state", 24),
+)
+script_material = scoped_table(
+    "script_material", parent("script_id", "script", primary=True),
+    parent("material_id", "material", primary=True), field("usage_position", 120, nullable=True),
+    composite=True,
+)
+version_material = scoped_table(
+    "version_material", parent("version_id", "script_version", primary=True),
+    parent("material_id", "material", primary=True), field("usage_position", 120, nullable=True),
+    composite=True,
+)
+plan = scoped_table(
+    "publish_plan", parent("version_id", "script_version"), parent("ip_id", "ip_account"),
+    Column("scheduled_at", DateTime, nullable=False), field("status", 16),
+    Column("revision", Integer, nullable=False),
+)
+video = scoped_table(
+    "published_video", parent("plan_id", "publish_plan"), parent("platform_account_id", "platform_account"),
+    parent("registered_by", "user_account"), field("url", 2048),
+    Column("published_at", DateTime, nullable=False), field("source", 16), UniqueConstraint("plan_id"),
+)
+metric = scoped_table(
+    "video_metric_snapshot", parent("video_id", "published_video"), parent("recorded_by", "user_account"),
+    Column("milestone", Integer, nullable=False), Column("observed_at", DateTime, nullable=False),
+    Column("views", BigInteger), Column("likes", BigInteger), Column("comments", BigInteger),
+    Column("completion_rate", Numeric(6, 5)), field("source", 16),
+    UniqueConstraint("video_id", "milestone"), CheckConstraint("milestone IN (1, 3, 7)"),
+)
+word_set = scoped_table(
+    "word_set", Column("version_no", Integer, nullable=False), parent("created_by", "user_account"),
+    UniqueConstraint("version_no"),
+)
+word = scoped_table(
+    "forbidden_word", parent("word_set_id", "word_set"), field("term", 160), field("normalized_term", 160),
+    field("category", 24), field("risk", 12), field("platform_scope", 16),
+    UniqueConstraint("word_set_id", "normalized_term", "platform_scope", name="uq_word_scope"),
+)
+external_ref = scoped_table(
+    "external_ref", field("provider", 24), field("namespace", 128), field("object_type", 24),
+    Column("external_id", String(191).with_variant(
+        mysql.VARCHAR(191, charset="utf8mb4", collation="utf8mb4_bin"), "mysql"
+    ), nullable=False), field("internal_id", 36), field("payload_hash", 64, nullable=True),
+    UniqueConstraint("provider", "namespace", "object_type", "external_id", name="uq_external_ref"),
+)
+audit = scoped_table(
+    "audit_log", parent("actor_id", "user_account"), parent("ip_id", "ip_account", nullable=True),
+    field("object_type", 32), field("object_id", 128), field("action", 64), field("outcome", 16),
+    Column("before_json", JSON), Column("after_json", JSON), Column("reason", Text),
+    field("request_id", 64),
+)

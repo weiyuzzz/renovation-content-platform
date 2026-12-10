@@ -1,0 +1,24 @@
+{
+  "source": "manual",
+  "data": {
+    "accounts": [
+      {
+        "source_key": "fixture-manual-account-1",
+        "platform": "douyin",
+        "name": "【测试】人工导入装修观察号",
+        "follower_count": null
+      }
+    ],
+    "videos": [
+      {
+        "source_key": "fixture-manual-video-1",
+        "account_key": "fixture-manual-account-1",
+        "url": "https://competitor.example/manual/1",
+        "views": null,
+        "likes": 0,
+        "comments": null,
+        "collected_at": "2026-10-15T09:00:00+08:00"
+      }
+    ]
+  }
+}

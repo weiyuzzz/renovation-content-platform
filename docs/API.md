@@ -1,0 +1,78 @@
+# REST API 规范
+
+S0 已实现 `GET /api/v1/health` 和 `GET /api/v1/ready`。本轮在开发及测试环境增加显式标记的 Mock 路由。通用 P0 REST 合同仍需结合 [待确认事项](DECISIONS.md) 冻结。FastAPI 在 `/docs` 和 `/openapi.json` 输出当前已实现合同。
+
+## 公共约定
+
+- 资源 ID 为 UUID，外部 ID 为字符串。响应使用 JSON 和 snake_case；日期时间用 RFC 3339，日历查询使用半开区间与业务时区。
+- 单资源成功返回对象，列表返回 `{items, page, page_size, total}`。默认 20 条，上限 100 条，使用稳定排序并以内部 ID 补齐并列。
+- 新建返回 201，删除或退出 204；认证失败 401，缺全局动作权限 403，资源不存在或该 IP 对请求方不可见 404，状态/版本冲突 409，输入无效或合规阻断 422，限流 429，依赖不可用 503。
+- 业务错误目标形状 `{error:{code,message,details},request_id}`。代码包括 `VALIDATION_ERROR`、`STATE_CONFLICT`、`REVISION_CONFLICT`、`COMPLIANCE_BLOCKED`、`EXTERNAL_ID_CONFLICT`、`IMPORT_CONFLICT`。不得返回凭据、栈或未授权记录。探针返回形状单独约定。
+- 服务端会话采用 Cookie，写操作提交 CSRF token；资源 mutation 使用 `expected_revision`，过期返回 409。外部登记及导入用持久唯一源键识别重试，同键同内容返回原记录，同键异内容返回冲突，显式更正走单独动作并记审计。
+- 权限按用户动作与 IP 归属判定，列表、单项、批量和聚合一致。审计记录操作者、动作、对象、请求 ID 及脱敏差异。探针免认证，不返回配置细节。
+
+## S0 探针
+
+| 请求 | 响应 |
+| --- | --- |
+| `GET /api/v1/health` | 200 `{"status":"ok","service":"content-platform-api"}`。表示 API 进程能响应。 |
+| `GET /api/v1/ready` | 启用 DB 检查且连接成功返回 200 `{"status":"ready","checks":{"database":"ok"}}`；DB 缺配置或不可达返回 503，`status` 为 `unavailable`，`database` 为 `not_configured` 或 `unavailable`；显式无依赖 smoke 模式返回 200，`database` 为 `skipped`。 |
+
+## 后续资源合同
+
+下表路径统一追加在 `/api/v1`。R 编号与 [需求基线](PRD-P0.md) 一致。
+
+| 需求 | 方法与路径 | 数据与动作 |
+| --- | --- | --- |
+| R01 | `POST /auth/login`，`GET /auth/me`，`POST /auth/logout` | 登录提交账号密码；返回用户、角色、IP 可见范围与 CSRF 信息；维护受控会话。 |
+| R01 | `GET/POST /users`，`PATCH /users/{id}`，`GET /roles`，`PUT /users/{id}/roles`，`PUT /users/{id}/ip-grants` | 白名单角色与 IP ID；授权变更审计，停用撤销会话。 |
+| R02 | `GET/POST /ips`，`GET/PATCH /ips/{id}`，`GET /ips/{id}/statistics`，`GET/POST /ips/{id}/platform-accounts`，`PATCH /ips/{id}/platform-accounts/{account_id}` | 档案、风格卡、账号映射和统计。IP 状态与归属校验。 |
+| R03 | `GET/POST /scripts`，`GET/PATCH /scripts/{id}`，`PUT /scripts/{id}/materials` | `ip_id, title, content`；列表可按 IP、状态和关键字过滤；素材列表为 `{material_id,usage_position}`；冻结版本不可直接修改。 |
+| R04 | `POST /scripts/{id}/transitions`，`GET /scripts/{id}/versions`，`GET /scripts/{id}/versions/{version_no}`，`GET /scripts/{id}/version-diff?from=1&to=2` | `action,expected_revision,reason?,compliance_scope?,medium_reason?`；命令提案为 submit、approve、return、revise，具体见 D02。排期/发布经各自命令联动。 |
+| R05 | `POST /scripts/{id}/compliance-checks`，`GET /scripts/{id}/compliance-checks`，`GET/POST /forbidden-words`，`PATCH/DELETE /forbidden-words/{id}` | 按通用或本地推范围；返回词库版本、命中列表、风险与是否阻断，词条写操作生成新词库版本。 |
+| R06 | `POST /material-uploads`，`POST /material-uploads/{id}/complete`，`GET /material-uploads/{id}` | 初始化提交 `ip_id,kind,filename,mime,bytes`，返回上传任务与受限分片授权；完成提交分片校验信息，返回包含处理状态的素材。 |
+| R06 | `GET /materials`，`GET/PATCH /materials/{id}`，`POST /materials/bulk-tags`，`GET /materials/{id}/references`，`POST /materials/{id}/access-link`，`DELETE /materials/{id}`，`GET/POST /material-tags` | IP、类型、标签与关键字过滤；封面用 `kind=cover`；授权链接短时有效；有引用时拒绝删除。 |
+| R07 | `GET/POST /benchmark-accounts`，`PATCH /benchmark-accounts/{id}`，`GET/POST /benchmark-videos`，`PATCH /benchmark-videos/{id}`，`GET/POST /benchmark-videos/{id}/analyses`，`PATCH /benchmark-analyses/{id}`，`GET/POST /topics`，`PATCH /topics/{id}` | 账号、爆款链接、人工拆解，选题持有 `analysis_id` 与目标 IP。保留数据来源和采集时间。 |
+| R08 | `GET/POST /publish-plans`，`PATCH /publish-plans/{id}`，`POST /publish-plans/{id}/publication`，`GET /published-videos/{id}`，`PUT /published-videos/{id}/metrics/{milestone}` | `from,to,ip_id`；排期锁定 `version_id`；登记提交 `platform_account_id,external_video_id,url,published_at`；节点 1/3/7，含实际观察时间与人工来源。 |
+| R09 | `GET /dashboard/overview`，`GET /dashboard/ip-comparison`，`GET /dashboard/alerts` | 查询时间窗与 IP；返回真实指标、有效样本、空值理由与应用相同过滤条件的下钻参数。 |
+| R10 | `POST /imports/feishu/batches`，`GET /imports/feishu/batches/{id}`，`POST /imports/feishu/batches/{id}/commit`，`GET /imports/feishu/batches/{id}/errors` | 文件和模板版本、只预检、错误行展示、确认提交、重跑与对账。条件飞书入口另随授权和字段合同冻结。 |
+| R11 | `GET /system/settings`，`PATCH /system/settings/{key}`，`GET /audit-logs` | 允许配置的键及类型由服务端定义；审计支持时间、IP、动作和对象筛选。 |
+
+### 脚本流转
+
+```mermaid
+stateDiagram-v2
+    [*] --> draft
+    draft --> pending_review: 提交及合规扫描
+    pending_review --> changes_requested: 退回及理由
+    changes_requested --> pending_review: 重新提交新快照
+    pending_review --> approved: 通过
+    approved --> scheduled: 建立排期
+    scheduled --> published: 人工登记
+    approved --> draft: 发起复修及理由（待确认）
+```
+
+退回和复修附理由。已排期/发布版本、排期取消后的状态、重复成片和历史数据的修复规则按 D02/D12 定稿。对外服务读取不可变版本与重新提交结果，避免历史随草稿变化。
+
+### 看板计算提案
+
+账号均播为所选周期内已发布视频播放总量除以发布条数，包含未投流视频。缺观察数据时给出覆盖率，完整口径待 D05。爆款播放分支使用 7 日内播放与账号近 30 日基线的 3 倍比较；完播率 ≥40% 且留资 ≥5 的分支须有真实来源。产能同时保留周下限提示和实际/计划小于 80% 的提示。日环比用前一日同口径；零或缺基数标缺口，`±30%` 是否含边界由 D05 明确。
+
+
+## 开发环境已实现的 Mock 合同
+
+下列路径统一前缀为 `/api/v1/mock`。服务要求独立开发/测试数据库，且以 `X-Mock-User-Id` 传递种子身份。成功 JSON 带 `mode: mock`，HTTP 响应带 `X-Integration-Mode: mock`。管理员、生产登录与系统正式授权由 T01 实现。Mock 写操作目前限操盘手；素材读取仍按 IP 授权。
+
+| 方法与路径 | 负载与行为 |
+| --- | --- |
+| `GET /feishu/scripts` | 读取 5 条虚构飞书脚本，返回已规范化的 11 字段。 |
+| `POST /imports/feishu` | `{}` 从 Mock 读入，或传 `{"records":[...]}` 测试字段和异常；新行导入为草稿，返回 `created/skipped`。 |
+| `GET /competitor` | 读取 20 个虚构账号和 100 条虚构视频。 |
+| `POST /imports/competitor` | `{}` 使用 Mock 适配器。人工导入用 `{"source":"manual","data":{"accounts":[...],"videos":[...]}}`，样本见 `tests/fixtures/competitor-manual.json`。返回账号和视频的新增/跳过数。 |
+| `GET /schedule-candidates` | 列出测试环境中当前已定稿且 IP 可排期的版本和抖音账号。 |
+| `POST /publish-plans` | `version_id, scheduled_at`，确认审核版本及状态后建立仅用于开发的排期。 |
+| `POST /publish-plans/{id}/publication` | `platform_account_id, external_video_id, url, published_at`；仅人工登记，校验 IP 与状态，首次 201，原样重试 200。 |
+| `PUT /published-videos/{id}/metrics/{milestone}` | 1、3、7；提交 `observed_at, views, likes, comments, completion_rate`，缺值可留空，观察不能早于发布。重试保留同一记录，更正产生审计。 |
+| `GET /materials/{id}/file` | 仅流式返回有真实测试文件且有权限访问的测试素材。使用测试素材 UUID，开发环境外路由不注册。 |
+
+相同来源键和内容跳过；同批重复、同键异内容和非法状态返回 409；缺失关联或无效指标返回 422。当前 Mock 导入整批提交或回滚，正式飞书导入任务仍包括预检、错误报告、迁移审批和对账。

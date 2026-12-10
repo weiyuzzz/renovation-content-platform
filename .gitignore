@@ -1,0 +1,25 @@
+# Local settings and credentials
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+/reference/
+/data/
+
+# Python and test caches
+.venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+.coverage
+
+# Frontend and local tooling
+node_modules/
+dist/
+*.tsbuildinfo
+*.log
+.DS_Store
+Thumbs.db
+.idea/
