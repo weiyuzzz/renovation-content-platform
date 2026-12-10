@@ -1,0 +1,32 @@
+name: Compose profiles
+
+on:
+  pull_request:
+    paths:
+      - compose.yaml
+      - backend/**
+      - frontend/**
+      - infra/minio/**
+      - scripts/smoke.mjs
+      - scripts/check-compose-profiles.sh
+      - .github/workflows/compose-profiles.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compose-profiles-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  profiles:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Default startup, persistence and optional services
+        run: bash scripts/check-compose-profiles.sh
