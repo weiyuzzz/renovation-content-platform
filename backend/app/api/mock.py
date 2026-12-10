@@ -2,13 +2,13 @@ from collections.abc import Iterator
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.engine import Connection
-from sqlalchemy.exc import IntegrityError
 
+from app.api.mock_access import mock_identity, mock_transaction
 from app.core.seed_policy import DATASET
 from app.external.competitor import CompetitorDataset, CompetitorReader
 from app.external.douyin import PlaybackEntry, PublicationEntry
@@ -47,35 +47,9 @@ def mock_session(
     request: Request,
     user_id: Annotated[UUID, Header(alias="X-Mock-User-Id")],
 ) -> Iterator[tuple[Connection, Actor]]:
-    engine = request.app.state.engine
-    if engine is None:
-        raise HTTPException(503, "Mock database is unavailable.")
-    try:
-        with engine.begin() as connection:
-            marker = connection.scalar(select(db.seed_dataset.c.name).where(
-                db.seed_dataset.c.name == DATASET,
-            ).with_for_update(read=True))
-            if marker is None:
-                raise DomainError(409, "SEED_REQUIRED", "请先初始化开发种子。")
-            identity = str(user_id)
-            enabled = connection.scalar(select(db.user.c.enabled).where(
-                db.user.c.id == identity, db.user.c.seed_namespace == DATASET,
-            ))
-            if not enabled:
-                raise HTTPException(401, "Unknown or disabled mock identity.")
-
-            roles = connection.scalars(select(db.role.c.code).join(
-                db.user_role, db.user_role.c.role_id == db.role.c.id,
-            ).where(
-                db.user_role.c.user_id == identity, db.user_role.c.seed_namespace == DATASET,
-                db.role.c.seed_namespace == DATASET,
-            ))
-            ips = connection.scalars(select(db.ip_grant.c.ip_id).where(
-                db.ip_grant.c.user_id == identity, db.ip_grant.c.seed_namespace == DATASET,
-            ))
-            yield connection, Actor(identity, frozenset(roles), frozenset(ips), DATASET)
-    except IntegrityError as error:
-        raise DomainError(409, "DATA_CONFLICT", "写入与现有测试数据冲突。") from error
+    with mock_transaction(request) as connection:
+        actor, _ = mock_identity(connection, str(user_id))
+        yield connection, actor
 
 
 MockSession = Annotated[tuple[Connection, Actor], Depends(mock_session, scope="function")]

@@ -181,3 +181,146 @@ def test_media_is_decodable_fixture_and_respects_ip_scope(client):
     video = client.get(f"{BASE}/materials/{fixture_id('material', 3)}/file", headers=OPERATOR)
     assert b"ftyp" in video.content[:32]
     assert video.headers["content-type"] == "video/mp4"
+
+
+def test_workspace_session_csrf_scope_and_ip_audit(client, data_engine):
+    root = f"{BASE}/workspace"
+    first_ip = fixture_id("ip_account", 1)
+    second_ip = fixture_id("ip_account", 2)
+    assert client.get(f"{root}/ips").status_code == 401
+    demo = client.get(f"{root}/accounts").json()
+    assert [account["role"] for account in demo["items"]] == ["operator", "owner", "author"]
+
+    def login(identity):
+        return client.post(f"{root}/auth/login", json={"account_id": identity})
+
+    author = login(fixture_id("user", 3))
+    assert author.status_code == 200
+    assert "HttpOnly" in author.headers["set-cookie"]
+    assert "SameSite=strict" in author.headers["set-cookie"]
+    assert client.get(f"{root}/ips/{first_ip}").status_code == 200
+    assert client.get(f"{root}/ips/{second_ip}").status_code == 404
+    assert len(client.get(f"{root}/ips").json()["items"]) == 3
+
+    request = {
+        "canonical_name": "【测试】API 档案验收",
+        "positioning": "测试定位", "voice": "现场说明", "audience": "准备开工的业主",
+        "avoid_topics": ["客户隐私"], "must_topics": ["工序"],
+        "owner_id": fixture_id("user", 3), "status": "active",
+        "weekly_minimum": 2, "douyin_handle": "mock-api-workspace-profile",
+    }
+    author_csrf = {"X-CSRF-Token": author.json()["csrf_token"]}
+    assert client.post(f"{root}/ips", headers=author_csrf, json=request).status_code == 403
+
+    operator = login(fixture_id("user", 1))
+    assert operator.status_code == 200
+    assert client.post(f"{root}/ips", json=request).status_code == 403
+    csrf = {"X-CSRF-Token": operator.json()["csrf_token"]}
+    created = client.post(f"{root}/ips", headers=csrf, json=request)
+    assert created.status_code == 201
+    assert created.json()["douyin_handle"] == "mock-api-workspace-profile"
+    assert client.post(f"{root}/ips", headers=csrf, json=request).status_code == 409
+    ip_id = created.json()["id"]
+    revised = client.put(f"{root}/ips/{ip_id}", headers=csrf, json={**request, "status": "paused"})
+    assert revised.status_code == 200 and revised.json()["status"] == "paused"
+
+    cookie = client.cookies.get("renovation_mock_workspace")
+    assert client.post(f"{root}/auth/logout", headers=csrf).status_code == 204
+    assert client.get(f"{root}/auth/session", headers={"Cookie": f"renovation_mock_workspace={cookie}"}).status_code == 401
+    with data_engine.connect() as cx:
+        actions = cx.scalars(select(db.audit.c.action).where(db.audit.c.object_id == ip_id)).all()
+        assert set(actions) == {"ip.create", "ip.update"}
+
+
+def test_workspace_is_not_registered_in_production(data_engine):
+    with patch("app.main.make_engine", return_value=data_engine):
+        with TestClient(create_app(config(environment="production"))) as app:
+            assert app.get(f"{BASE}/workspace/accounts").status_code == 404
+            assert f"{BASE}/workspace/auth/login" not in app.get("/openapi.json").json()["paths"]
+
+
+def test_script_compliance_review_versions_and_scheduling(client, data_engine):
+    root = f"{BASE}/workspace"
+    from mocks.content import example_script
+
+    def login(number):
+        reply = client.post(f"{root}/auth/login", json={"account_id": fixture_id("user", number)})
+        assert reply.status_code == 200
+        return {"X-CSRF-Token": reply.json()["csrf_token"]}
+
+    def command(key, revision, headers, action, **extra):
+        return client.post(f"{root}/scripts/{key}/transitions", headers=headers,
+                           json={"action": action, "expected_revision": revision, **extra})
+
+    author = login(3)
+    eligible_ip = fixture_id("ip_account", 1)
+    denied_ip = fixture_id("ip_account", 2)
+    assert client.get(f"{root}/scripts/{fixture_id('script', 2)}").status_code == 404
+    draft = {"ip_id": eligible_ip, "title": "【测试】脚本审核端到端",
+             "content": example_script(1).model_dump(mode="json")}
+    draft["content"]["main_content"] = "测试最高承诺；测试排名领先；测试优先选择"
+    assert client.post(f"{root}/scripts", headers=author, json={**draft, "ip_id": denied_ip}).status_code == 404
+    response = client.post(f"{root}/scripts", headers=author, json=draft)
+    assert response.status_code == 201
+    key = response.json()["id"]
+    denied = command(key, 1, author, "submit", medium_reason="说明也不能跳过高风险")
+    assert denied.status_code == 409 and denied.json()["check"]["outcome"] == "blocked"
+    assert {match["risk"] for match in denied.json()["check"]["matches"]} == {"high", "medium", "low"}
+    assert client.get(f"{root}/scripts/{key}").json()["versions"] == []
+    with data_engine.connect() as cx:
+        assert cx.scalar(select(db.compliance_check.c.id).where(
+            db.compliance_check.c.script_id == key, db.compliance_check.c.outcome == "blocked",
+        ))
+        assert cx.scalar(select(db.audit.c.id).where(db.audit.c.object_id == key, db.audit.c.action == "script.submit_blocked"))
+    draft["content"]["main_content"] = "测试排名领先、测试优先选择、测试永久保证"
+    response = client.put(f"{root}/scripts/{key}", headers=author, json={**draft, "expected_revision": 1})
+    assert response.status_code == 200
+    assert client.put(f"{root}/scripts/{key}", headers=author, json={**draft, "expected_revision": 1}).status_code == 409
+    scoped_scan = client.post(f"{root}/scripts/{key}/compliance", headers=author,
+                             json={"scope": "local_ads", "expected_revision": 2})
+    assert scoped_scan.json()["outcome"] == "blocked"
+    missing_reason = command(key, 2, author, "submit")
+    assert missing_reason.status_code == 409 and missing_reason.json()["check"]["outcome"] == "needs_reason"
+    first = command(key, 2, author, "submit", medium_reason="模拟文案需进一步核对").json()
+    assert first["status"] == "pending_review" and first["current_version_no"] == 1
+    assert command(key, 3, author, "approve").status_code == 403
+
+    operator = login(1)
+    version_1 = first["versions"][0]["id"]
+    schedule = {"version_id": version_1, "scheduled_at": "2026-12-10T09:00:00+08:00"}
+    assert client.post(f"{root}/schedule", headers=operator, json=schedule).status_code == 409
+    assert command(key, 3, operator, "return").status_code == 422
+    assert command(key, 3, operator, "return", reason="请更换正文").json()["status"] == "changes_requested"
+    author = login(3)
+    draft["content"]["main_content"] = "使用现场沟通说明"
+    assert client.put(f"{root}/scripts/{key}", headers=author, json={**draft, "expected_revision": 4}).status_code == 200
+    second = command(key, 5, author, "submit").json()
+    assert second["current_version_no"] == 2
+    assert second["versions"][1]["content"]["main_content"].startswith("测试排名领先")
+    assert second["versions"][0]["content"]["main_content"] == "使用现场沟通说明"
+
+    operator = login(1)
+    assert command(key, 6, operator, "approve").json()["status"] == "approved"
+    assert client.put(f"{root}/scripts/{key}", headers=operator, json={**draft, "expected_revision": 7}).status_code == 409
+    assert client.post(f"{root}/schedule", headers=operator, json=schedule).status_code == 409
+    schedule["version_id"] = second["versions"][0]["id"]
+    planned = client.post(f"{root}/schedule", headers=operator, json=schedule)
+    assert planned.status_code == 201
+    assert client.get(f"{root}/scripts/{key}").json()["status"] == "scheduled"
+    assert command(key, 8, operator, "revise", reason="验证排期锁定").status_code == 409
+    calendar = client.get(f"{root}/schedule", params={
+        "start": "2026-12-07T00:00:00+08:00", "end": "2026-12-14T00:00:00+08:00",
+    }).json()
+    item = next(item for item in calendar["items"] if item["id"] == planned.json()["id"])
+    assert item["version_no"] == 2
+    changed_time = "2026-12-11T11:30:00+08:00"
+    url = f"{root}/schedule/{item['id']}"
+    assert client.patch(url, headers=operator, json={"scheduled_at": changed_time, "expected_revision": 1}).status_code == 200
+    assert client.patch(url, headers=operator, json={"scheduled_at": changed_time, "expected_revision": 1}).status_code == 409
+    with data_engine.connect() as cx:
+        assert cx.scalar(select(db.compliance_check.c.id).where(
+            db.compliance_check.c.version_id == second["versions"][0]["id"],
+        ))
+        assert cx.scalar(select(db.audit.c.id).where(
+            db.audit.c.object_id == item["id"], db.audit.c.action == "publication.reschedule",
+        ))

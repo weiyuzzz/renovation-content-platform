@@ -76,3 +76,21 @@ stateDiagram-v2
 | `GET /materials/{id}/file` | 仅流式返回有真实测试文件且有权限访问的测试素材。使用测试素材 UUID，开发环境外路由不注册。 |
 
 相同来源键和内容跳过；同批重复、同键异内容和非法状态返回 409；缺失关联或无效指标返回 422。当前 Mock 导入整批提交或回滚，正式飞书导入任务仍包括预检、错误报告、迁移审批和对账。
+
+
+## S1 开发工作台接口
+
+路径统一前缀为 `/api/v1/mock/workspace`，仅在原有 Mock 环境保护配置下注册。工作台使用 HttpOnly、SameSite=Strict 的会话 Cookie，有效期 8 小时。写请求通过 `X-CSRF-Token` 绑定同一会话；角色、测试数据集和 IP 权限从数据库重新校验。
+
+| 方法与路径 | 行为 |
+| --- | --- |
+| `GET /accounts` | 提供操盘手、老板和编导三个可用种子身份。 |
+| `POST /auth/login`、`GET /auth/session`、`POST /auth/logout` | 以 `account_id` 开发登录，读取用户角色和 CSRF token，退出撤销当前会话。 |
+| `GET /ips`、`GET /ips/{id}` | 按权限返回档案、负责人、账号和汇总；单项越权返回 404。 |
+| `POST /ips`、`PUT /ips/{id}` | 操盘手维护名称、人设、话题、负责人、状态、抖音号及周下限，写入审计；重复名称或账号返回 409。 |
+
+负责人字段与 IP 授权仍按现有两项数据关系维护。开发接口当前通过现有 `user_ip_grant` 决定编导可见范围；正式账号密码、角色授权管理及最终权限矩阵由 T01/T02 与 D11 确认。
+
+## 脚本主线开发接口
+
+在 `/api/v1/mock/workspace` 下增加 `GET/POST /scripts`、`GET/PUT /scripts/{id}`、`POST /scripts/{id}/compliance`、`POST /scripts/{id}/transitions`、`GET /compliance/words`、`GET/POST /schedule`、`PATCH /schedule/{id}`。沿用开发会话、IP 范围和 CSRF 校验。草稿写入和流转带 `expected_revision`。提交内重新检测，锁定不可变快照。高风险、中风险无说明返回 409 并附检测结果；记录和审计同步落库。定稿后排期携带当前版本 ID，改期只能操作未发布记录。

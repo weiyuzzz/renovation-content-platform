@@ -1,82 +1,67 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { ElAlert, ElButton } from 'element-plus'
-import 'element-plus/es/components/alert/style/css'
-import 'element-plus/es/components/button/style/css'
-import { checkApiHealth } from './api/health'
+import { computed, nextTick, onMounted, ref } from 'vue'
+import LoginPage from './components/LoginPage.vue'
+import WorkspaceShell from './components/WorkspaceShell.vue'
+import ProfileDirectory from './components/ProfileDirectory.vue'
+import ScriptDirectory from './components/ScriptDirectory.vue'
+import ScriptEditor from './components/ScriptEditor.vue'
+import ScheduleCalendar from './components/ScheduleCalendar.vue'
+import { errorMessage, workspace, type Session } from './api/workspace'
 
-const status = ref<'checking' | 'connected' | 'failed'>('checking')
+const path = ref(location.pathname)
+const mode = computed(() => path.value === '/schedule' ? 'schedule' : path.value.startsWith('/scripts') ? 'scripts' : 'ips')
+const editingScript = computed(() => path.value.startsWith('/scripts/'))
+const scriptId = computed(() => editingScript.value && path.value !== '/scripts/new' ? path.value.split('/')[2] : undefined)
+const session = ref<Session | null>(null)
+const checking = ref(true)
+const signingOut = ref(false)
+const error = ref('')
 
-async function checkConnection() {
-  status.value = 'checking'
+async function signedIn(value: Session) {
+  session.value = value
+  await nextTick()
+  document.querySelector<HTMLElement>('#workspace-main')?.focus()
+}
 
+function signedOut() {
+  session.value = null
+  error.value = ''
+  history.replaceState(null, '', '/')
+  path.value = '/'
+}
+
+async function signOut() {
+  if (!session.value) return
+  signingOut.value = true
+  error.value = ''
   try {
-    await checkApiHealth()
-    status.value = 'connected'
-  } catch {
-    status.value = 'failed'
+    await workspace.signOut(session.value.csrf_token)
+    signedOut()
+  } catch (failure) {
+    error.value = errorMessage(failure)
+  } finally {
+    signingOut.value = false
   }
 }
 
-onMounted(checkConnection)
+onMounted(async () => {
+  try {
+    session.value = await workspace.session()
+  } catch {
+    // Login handles unavailable demo services and expired sessions.
+  } finally {
+    checking.value = false
+  }
+})
 </script>
 
 <template>
-  <main>
-    <h1>家装多 IP 内容投放管理平台</h1>
-    <h2>前后端连通性</h2>
-    <div aria-live="polite">
-      <p v-if="status === 'checking'">正在检查 API…</p>
-      <ElAlert
-        v-else-if="status === 'connected'"
-        title="API 已连接"
-        type="success"
-        :closable="false"
-      />
-      <ElAlert
-        v-else
-        title="无法连接 API"
-        type="error"
-        :closable="false"
-      />
-    </div>
-    <ElButton :disabled="status === 'checking'" @click="checkConnection">重新检查</ElButton>
-  </main>
+  <main v-if="checking" class="app-loading" role="status">正在连接工作台…</main>
+  <LoginPage v-else-if="!session" @sign-in="signedIn" />
+  <WorkspaceShell v-else :section="mode" :session="session" :signing-out="signingOut" :error="error" @logout="signOut">
+    <ScheduleCalendar v-if="mode === 'schedule'" :session="session" @session-expired="signedOut" />
+    <ScriptEditor v-else-if="editingScript" :script-id="scriptId" :session="session" @session-expired="signedOut" />
+    <ScriptDirectory v-else-if="mode === 'scripts'" :session="session" @session-expired="signedOut" />
+    <ProfileDirectory v-else :session="session" @session-expired="signedOut" />
+  </WorkspaceShell>
 </template>
-
-<style>
-body {
-  margin: 0;
-  background: #f7f8fa;
-  color: #1f2937;
-  font-family: system-ui, sans-serif;
-}
-
-main {
-  max-width: 40rem;
-  margin: 3rem auto;
-  padding: 1.5rem;
-  background: white;
-  border: 1px solid #e5e7eb;
-  border-radius: 0.75rem;
-}
-
-h1 {
-  margin-top: 0;
-  font-size: 1.5rem;
-}
-
-h2 {
-  font-size: 1rem;
-}
-
-.el-button {
-  margin-top: 1rem;
-}
-
-@media (max-width: 44rem) {
-  main {
-    margin: 1rem;
-  }
-}
-</style>

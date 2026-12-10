@@ -1,6 +1,6 @@
 # 家装多 IP 内容投放管理平台
 
-当前交付 S0 基础工程及 P0 开发数据、Mock 导入和抖音人工登记后端。最小 Web 页查看 API 连通性。P0 范围、架构和开发路线见 `docs/`。
+当前交付 S0 基础工程及 P0 开发数据、Mock 导入和抖音人工登记后端。Web 首页已提供开发登录、后台导航和 IP 档案。P0 范围、架构和开发路线见 `docs/`。
 
 ```text
 backend/      FastAPI、SQLAlchemy、Alembic、Pytest
@@ -76,3 +76,14 @@ Invoke-RestMethod http://127.0.0.1:8000/api/v1/mock/feishu/scripts -Headers $moc
 使用本机 MySQL 时，在 `backend/` 配置独立的 `APP_DB_HOST/PORT/USER/PASSWORD/NAME`，设置 `APP_ENVIRONMENT=development`、`APP_ENABLE_MOCK_DATA=true`、`APP_CHECK_DATABASE=true`。运行 `.\.venv\Scripts\python.exe -m seeds init` 或 `-m seeds reset`，再启动本机 FastAPI。测试身份从 `init` 输出获取，仅供开发路由使用。
 
 `backend/seeds/` 生成数据库基线，`backend/mocks/` 包含模拟适配器及测试媒体，`tests/fixtures/` 保存 API 边界样本。Mock 合同、暂定字段和甲方确认项见 [API](docs/API.md#开发环境已实现的-mock-合同)、[DATA-MAPPING](docs/DATA-MAPPING.md) 和 [QUESTIONS](docs/QUESTIONS.md)。
+
+
+## S1 开发工作台
+
+在已开启 `ENABLE_MOCK_DATA=true` 并初始化种子的开发环境访问 Web 首页。选择操盘手、老板或编导测试身份，进入 IP 档案。操盘手可增改档案，老板只读全量档案，编导只读已分配档案。切换身份通过页面右上角退出后重新选择，开发会话由 API 管理。
+
+本轮新增的前端规范记录在 [PRODUCT.md](PRODUCT.md) 与 [DESIGN.md](DESIGN.md)。API 的测试环境需要升级到迁移头；`python -m seeds init` 会执行迁移，并保留已有种子和开发编辑。
+
+## 脚本工坊与排期演示
+
+在隔离开发环境初始化种子后访问工作台的「脚本工坊」。用编导写稿、检测和提交，再切换操盘手退回或通过。通过后可把当前版本安排到「排期日历」。可用“测试最高承诺”验证高风险阻断，用“测试排名领先”验证中风险说明。前端演示仅在开发会话下使用。

@@ -1,4 +1,4 @@
-from app.external.feishu import ScriptContent
+from app.contracts.script import ScriptContent
 
 
 def example_script(number: int) -> ScriptContent:

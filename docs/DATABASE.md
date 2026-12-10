@@ -87,3 +87,8 @@ erDiagram
 `seed_dataset` 保存版本标识，Mock HTTP 事务持共享锁，初始化和重置持写锁。开发数据表的 `seed_namespace` 为空时属于独立数据，重置不会匹配该记录；若未标记记录仍通过 FK 引用种子数据，数据库阻止相关删除且整批回滚。测试素材的 `provider=fixture`，只有三条记录关联二进制文件。可靠的历史审计、完整角色权限与生产表优化随业务任务完成。
 
 `external_ref.payload_hash` 用于导入与人工发布的相同内容重试。Mock 竞品、手工输入与基准种子来源命名空间独立。人工发布写入内部成片 ID、抖音外部 ID、排期与脚本状态和审计日志，作为同一事务提交。
+
+
+`20261210_workspace` 增加开发工作台的 `mock_workspace_session`。记录关联的测试用户、Cookie 指纹、CSRF token 和失效时间，受 `seed_namespace` 清理约束。退出后会话删除。本轮 IP 档案表和历史脚本/成片表由服务按数据权限关联统计。
+
+`20261210_script_compliance` 新增 `script_compliance_check`，保存脚本、草稿修订、操作者、词库、范围、命中与中风险说明。提交成功的检测记录关联到对应不可变脚本版本。历史测试版本保留原数据；旧版本无新检测记录时不反补虚构结果。

@@ -34,6 +34,12 @@ user = scoped_table(
     field("password_hash", 255, nullable=True), Column("enabled", Boolean, nullable=False),
     UniqueConstraint("username"),
 )
+
+workspace_session = scoped_table(
+    "mock_workspace_session", parent("user_id", "user_account"),
+    field("token_hash", 64), field("csrf_token", 64),
+    Column("expires_at", DateTime, nullable=False, index=True), UniqueConstraint("token_hash"),
+)
 ip = scoped_table(
     "ip_account", field("canonical_name", 100), Column("positioning", Text, nullable=False),
     Column("voice", Text, nullable=False), Column("audience", Text, nullable=False),
@@ -128,6 +134,14 @@ word = scoped_table(
     "forbidden_word", parent("word_set_id", "word_set"), field("term", 160), field("normalized_term", 160),
     field("category", 24), field("risk", 12), field("platform_scope", 16),
     UniqueConstraint("word_set_id", "normalized_term", "platform_scope", name="uq_word_scope"),
+)
+compliance_check = scoped_table(
+    "script_compliance_check",
+    Column("script_id", String(36), ForeignKey("script.id"), nullable=False, index=True),
+    parent("version_id", "script_version", nullable=True), parent("word_set_id", "word_set"),
+    parent("actor_id", "user_account"), Column("draft_revision", Integer, nullable=False),
+    field("scope", 16), field("purpose", 16), field("outcome", 16),
+    Column("medium_reason", Text), Column("matches", JSON, nullable=False),
 )
 external_ref = scoped_table(
     "external_ref", field("provider", 24), field("namespace", 128), field("object_type", 24),

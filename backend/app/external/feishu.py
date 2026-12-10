@@ -2,34 +2,7 @@ from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
-
-class PlatformCopy(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    douyin: str | None
-    xiaohongshu: str | None
-    wechat_moments: str | None
-
-
-class PlatformTitles(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    douyin: list[str]
-    xiaohongshu: list[str]
-    wechat_moments: list[str]
-
-
-class ScriptContent(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    content_provider: str | None
-    construction_phase: str | None
-    main_content: str | None
-    opening: str | None
-    middle: str | None
-    ending: str | None
-    compliance_checklist: list[str]
-    platform_copy: PlatformCopy
-    cover_title_reference: str | None
-    alternative_titles: PlatformTitles
-    video_tag_references: list[str]
+from app.contracts.script import ScriptContent
 
 
 class FeishuScript(BaseModel):

@@ -17,7 +17,11 @@ def lock_record(connection, actor, table, key):
 
 
 def approved_script(connection, actor, version_id):
-    version = lock_record(connection, actor, db.version, version_id)
+    version = connection.execute(select(db.version).where(
+        db.version.c.id == version_id, db.version.c.seed_namespace == actor.seed_namespace,
+    )).mappings().one_or_none()
+    if version is None:
+        raise DomainError(404, "NOT_FOUND", "找不到该脚本版本。")
     script = lock_record(connection, actor, db.script, version["script_id"])
     review = connection.scalar(select(db.review.c.to_status).where(
         db.review.c.version_id == version_id, db.review.c.seed_namespace == actor.seed_namespace,
@@ -47,6 +51,28 @@ def schedule(connection, actor, version_id, scheduled_at):
     audit(connection, actor, "publication.schedule", "publish_plan", plan_id, ip_id=ip["id"],
           after={"status": "scheduled", "version_id": version_id})
     return {"id": plan_id, "status": "scheduled"}
+
+
+def reschedule(connection, actor, plan_id, scheduled_at, revision):
+    actor.require_operator()
+    plan = lock_record(connection, actor, db.plan, plan_id)
+    if plan["revision"] != revision or plan["status"] != "scheduled":
+        raise DomainError(409, "STALE_PLAN", "排期已更新或已发布，请刷新列表。")
+    ip = lock_record(connection, actor, db.ip, plan["ip_id"])
+    if ip["status"] == "paused":
+        raise DomainError(409, "IP_PAUSED", "暂停的 IP 不可改期。")
+    target = utc_naive(scheduled_at)
+    if target == plan["scheduled_at"]:
+        return {"id": plan_id, "revision": revision}
+    result = connection.execute(update(db.plan).where(
+        db.plan.c.id == plan_id, db.plan.c.revision == revision,
+    ).values(scheduled_at=target, revision=revision + 1))
+    if result.rowcount != 1:
+        raise DomainError(409, "STALE_PLAN", "排期已更新，请刷新列表。")
+    audit(connection, actor, "publication.reschedule", "publish_plan", plan_id, ip_id=ip["id"],
+          before={"scheduled_at": plan["scheduled_at"].isoformat() + "Z"},
+          after={"scheduled_at": target.isoformat() + "Z", "version_id": plan["version_id"]})
+    return {"id": plan_id, "revision": revision + 1}
 
 
 def register(connection, actor, plan_id: str, entry: PublicationEntry):

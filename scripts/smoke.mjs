@@ -10,7 +10,7 @@ async function get(url) {
 }
 
 const page = await get(new URL('/', webUrl))
-assert.match(await page.text(), /家装多 IP 内容投放管理平台/)
+assert.match(await page.text(), /<title>筑作<\/title>/)
 
 const direct = await get(new URL('/api/v1/health', apiUrl))
 assert.deepEqual(await direct.json(), expected)

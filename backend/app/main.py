@@ -42,6 +42,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     if mock_data_allowed(config):
         from app.api.mock import router as mock_router
+        from app.api.mock_content import router as content_router
+        from app.api.mock_workspace import router as workspace_router
 
         @api.middleware("http")
         async def mark_mock(request: Request, call_next):
@@ -51,6 +53,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return response
 
         api.include_router(mock_router, prefix="/api/v1")
+        api.include_router(workspace_router, prefix="/api/v1")
+        api.include_router(content_router, prefix="/api/v1")
     return api
 
 
