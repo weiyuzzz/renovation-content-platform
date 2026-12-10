@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 from pathlib import Path
 from unittest.mock import patch
@@ -495,6 +495,84 @@ def test_dashboard_comparison_pending_and_capacity_follow_ip_scope(client):
     assert [row["ip_id"] for row in scoped["capacity"][0]["rows"]] == [first_ip]
     assert scoped["comparison"][0]["playback"] == scoped["playback"]
     assert client.get(f"{root}/dashboard", params={**span, "ip_id": second_ip}).status_code == 404
+
+
+def test_dashboard_trial_metrics_baseline_alerts_and_ip_scope(client, data_engine):
+    root = f"{BASE}/workspace"
+    first_ip, second_ip = fixture_id("ip_account", 1), fixture_id("ip_account", 2)
+    requested_day = datetime(2025, 7, 31, 16)  # August 1, 00:00 in Beijing
+    samples = [(-30, 20), (-21, 40), (-10, 50), (-1, 100), (0, 130), (1, None)]
+    with data_engine.begin() as cx:
+        videos = select(db.video.c.id, db.video.c.plan_id).join(db.plan).order_by(db.video.c.published_at)
+        primary = cx.execute(videos.where(db.plan.c.ip_id == first_ip).limit(len(samples))).all()
+        foreign = cx.execute(videos.where(db.plan.c.ip_id == second_ip).limit(1)).one()
+        for (video_id, _), (offset, views) in zip(primary + [foreign], samples + [(0, 999_999)]):
+            published = requested_day + timedelta(days=offset)
+            cx.execute(update(db.video).where(db.video.c.id == video_id).values(published_at=published))
+            cx.execute(update(db.metric).where(
+                db.metric.c.video_id == video_id, db.metric.c.milestone == 7,
+            ).values(observed_at=published + timedelta(days=7), views=views))
+
+    assert client.post(f"{root}/auth/login", json={"account_id": fixture_id("user", 1)}).status_code == 200
+    span = {"start": "2025-08-01", "end": "2025-08-02"}
+    metrics = client.get(f"{root}/dashboard", params={**span, "ip_id": first_ip}).json()["trial_metrics"]
+    assert metrics["alert_threshold_pct"] == 30
+    trial, = metrics["ips"]
+    assert (trial["published"], trial["recorded"], trial["average"], trial["breakouts"]) == (2, 1, None, 1)
+    assert trial["sources"] == ["seed"]
+    _, first_plan = primary[4]
+    decision = next(item for item in trial["videos"] if item["plan_id"] == first_plan)
+    assert decision == {
+        "plan_id": first_plan, "views": "130", "baseline_samples": 3,
+        "baseline_median": "40", "is_breakout": True,
+    }
+    first_day, second_day = trial["daily"]
+    assert first_day["previous_plan_ids"] == [primary[3].plan_id]
+    assert first_day["current_plan_ids"] == [first_plan]
+    assert first_day["changes"][1] == {
+        "metric": "views", "status": "increase", "change_pct": "30.00", "previous": "100", "current": "130",
+    }
+    assert metrics["details"][primary[3].plan_id]["views"] == "100"
+    assert second_day["changes"][1]["status"] == "incomplete"
+    assert foreign.plan_id not in metrics["details"]
+
+    assert client.post(f"{root}/auth/login", json={"account_id": fixture_id("user", 3)}).status_code == 200
+    visible = client.get(f"{root}/dashboard", params={"start": span["start"], "end": span["start"]}).json()
+    visible_metrics = visible["trial_metrics"]
+    assert second_ip not in {row["ip_id"] for row in visible_metrics["ips"]}
+    assert foreign.plan_id not in visible_metrics["details"]
+    row = next(row for row in visible_metrics["ips"] if row["ip_id"] == first_ip)
+    assert row["average"] == row["accounts"][0]["average"] == "130.00"
+    assert client.get(f"{root}/dashboard", params={**span, "ip_id": second_ip}).status_code == 404
+
+
+def test_dashboard_trial_metrics_edge_cases():
+    from app.services.dashboard_metrics import TrialRules, classify, daily_change, summarize, trial_views
+
+    published = datetime(2025, 7, 31, 16)
+    day = (published + timedelta(hours=8)).date()
+    now = published + timedelta(days=12)
+    sample = {"plan_id": "one", "day": day, "published_at": published, "source": "manual",
+              "observed_at": published + timedelta(days=8) - timedelta(seconds=1), "views": 0, "trial_views": 0}
+    assert trial_views(sample, now) == 0
+    assert trial_views({**sample, "observed_at": published + timedelta(days=8)}, now) is None
+    assert trial_views({**sample, "observed_at": published - timedelta(seconds=1)}, now) is None
+    assert trial_views(sample, published) is None
+    assert summarize([sample])["average"] == "0.00"
+    assert summarize([])["average"] is None
+    assert classify(sample, [], TrialRules())["is_breakout"] is None
+
+    history = [{**sample, "day": day - timedelta(days=10), "observed_at": published - timedelta(days=2)}]
+    assert classify(sample, history, TrialRules(breakout_min_samples=1))["is_breakout"] is None
+    above = {**sample, "trial_views": 70}
+    previous = {**sample, "trial_views": 100}
+    today = day + timedelta(days=12)
+    assert daily_change(day, today, [above], [previous], 30)["changes"][1]["status"] == "decrease"
+    assert daily_change(day, today, [above], [previous], 31)["changes"][1]["status"] == "comparable"
+    assert daily_change(day, today, [above], [sample], 30)["changes"][1]["status"] == "zero_baseline"
+    assert daily_change(day, today, [above], [], 30)["changes"][0]["status"] == "no_baseline"
+    assert daily_change(day, day, [above], [previous], 30)["changes"][0]["status"] == "incomplete"
+    assert daily_change(day, day + timedelta(days=7), [above], [previous], 30)["changes"][1]["status"] == "incomplete"
 
 
 def test_weekly_capacity_flags_are_independent_and_require_complete_weeks():

@@ -150,3 +150,17 @@ stateDiagram-v2
 | `POST /material-uploads/{id}/complete` | 集齐分片后合并，校验文件并生成缩略图，返回素材 ID。相同任务重试保持幂等。 |
 
 素材列表新增 `archived` 筛选，默认看在用素材，响应中的 `multipart` 表示是否配置 MinIO。 `PUT /materials/tags/batch` 传 `material_ids,tags`，单批最多 50 条，追加并归一去重，整批事务提交。 `GET /materials/{id}/references` 返回有权查看的脚本、草稿用途或版本号。 `PUT /materials/{id}/archive` 传 `archived: true/false`，可以恢复，存在草稿或历史版本引用时归档返回 409。
+
+### 运营看板 #14 试算字段
+
+`GET /api/v1/mock/workspace/dashboard` 在现有返回中加入 `trial_metrics`。应用相同日期、IP 筛选、登录角色和数据范围。时间归属按北京时间实际发布日，数据复用 `publish_plan`、`published_video`、`platform_account` 及 `video_metric_snapshot`，无需迁移。
+
+| 字段 | 含义 |
+| --- | --- |
+| `alert_threshold_pct`、`breakout_min_samples`、`breakout_multiplier` | 当前开发试算参数 |
+| `ips[].average`、`ips[].accounts[].average` | IP 和账号七日均播，十进制字符串或 `null`。`published`、`recorded`、`sources` 提供分母、覆盖数和回填来源，`plan_ids` 指向成片明细 |
+| `ips[].evaluated`、`ips[].breakouts`、`ips[].videos` | 爆款已判定数、命中数和成片判定。每条含七日播放值、基线样本数、中位数及三态 `is_breakout` |
+| `ips[].daily` | 每个自然日的 `published` 和 `views` 环比，含前值、当日值、百分比、状态及两日成片 ID。状态包括 `comparable`、`increase`、`decrease`、`incomplete`、`no_baseline`、`zero_baseline` |
+| `details` | 按授权排期 ID 索引标题和有效七日播放值，包括首个筛选日前一日成片供下钻。历史爆款基线只返回样本数和中位数 |
+
+公式、观察窗口和缺值条件见 [决策记录](DECISIONS.md#14-看板指标开发试算)。
