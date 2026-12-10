@@ -25,6 +25,7 @@ services:
       APP_CHECK_DATABASE: "true"
       APP_ENVIRONMENT: development
       APP_ENABLE_MOCK_DATA: ${ENABLE_MOCK_DATA:-false}
+      APP_MOCK_MATERIAL_DIRECTORY: /srv/materials
       APP_DB_HOST: db
       APP_DB_USER: ${MYSQL_USER:-content_app}
       APP_DB_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in the local .env}
@@ -32,6 +33,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    volumes:
+      - material-dev-data:/srv/materials
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     healthcheck:
@@ -82,5 +85,6 @@ services:
 
 volumes:
   mysql-data:
+  material-dev-data:
   minio-data:
   redis-data:

@@ -1,0 +1,157 @@
+from pathlib import Path
+from shutil import rmtree
+from tempfile import TemporaryDirectory
+from typing import Annotated
+from urllib.parse import unquote
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, Query, Request
+from fastapi.responses import FileResponse
+from pydantic import ValidationError
+from sqlalchemy import select
+from starlette.concurrency import run_in_threadpool
+
+from app.api.mock_content import content_session
+from app.contracts.material import Kind, Tag, Tags, Upload
+from app.core import media_store
+from app.persistence import tables as db
+from app.services import materials, scripting
+from app.services.common import DomainError, audit
+from app.services.publication import lock_record
+from mocks.media_catalog import MEDIA_DIR, MEDIA_TYPES
+
+router = APIRouter(prefix="/mock/workspace/materials", tags=["Mock materials"])
+
+
+def storage(request):
+    directory = request.app.state.settings.mock_material_directory
+    if directory is None:
+        raise DomainError(503, "MEDIA_STORAGE_UNAVAILABLE", "开发素材目录尚未配置。")
+    return directory.resolve()
+
+
+@router.get("")
+def list_items(
+    request: Request, ip_id: UUID | None = None, kind: Kind | None = None,
+    q: Annotated[str, Query(max_length=120)] = "",
+    tags: Annotated[list[Tag] | None, Query(max_length=12)] = None,
+    ready: bool = False, page: Annotated[int, Query(ge=1, le=10000)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=50)] = 12,
+):
+    with content_session(request) as (connection, actor):
+        ips = connection.execute(select(db.ip.c.id, db.ip.c.canonical_name).where(
+            db.ip.c.seed_namespace == actor.seed_namespace, scripting.visibility(actor, db.ip.c.id),
+        ).order_by(db.ip.c.canonical_name)).mappings().all()
+        selected = str(ip_id) if ip_id else None
+        if selected:
+            scripting.require_access(actor, selected)
+        data = materials.list_materials(connection, actor, [ip["id"] for ip in ips], selected, kind,
+                                        q.strip(), tags or [], ready, page, page_size)
+        return {"ips": [dict(ip) for ip in ips], **data}
+
+
+def authorize_upload(request, ip_id):
+    with content_session(request) as (connection, actor):
+        actor.require_operator()
+        lock_record(connection, actor, db.ip, ip_id)
+
+
+def store_uploaded(request, entry, mime, directory, stage, key, size):
+    target = directory / key
+    moved = False
+    try:
+        if not media_store.matches_signature(stage / "original", mime):
+            raise DomainError(422, "INVALID_MEDIA", "文件内容与所选格式不符。")
+        media_store.thumbnail(request.app.state.settings.ffmpeg_binary, stage / "original", stage / "thumbnail.jpg", mime)
+        with content_session(request) as (connection, actor):
+            actor.require_operator()
+            ip_id = str(entry.ip_id)
+            lock_record(connection, actor, db.ip, ip_id)
+            filename = Path(entry.filename.replace("\\", "/")).name.strip()
+            if not filename or any(ord(character) < 32 for character in filename):
+                raise DomainError(422, "INVALID_FILENAME", "请使用有效的素材文件名。")
+            connection.execute(db.material.insert().values(
+                id=key, ip_id=ip_id, kind=entry.kind, filename=filename, mime=mime, bytes=size,
+                provider="local", object_key=key, processing_state="ready", seed_namespace=actor.seed_namespace,
+            ))
+            _, tags = materials.save_labels(connection, actor, key, entry.tags)
+            audit(connection, actor, "material.upload", "material", key, ip_id=ip_id,
+                  after={"kind": entry.kind, "bytes": size, "tags": tags})
+            stage.rename(target)
+            moved = True
+    except BaseException:
+        if moved:
+            rmtree(target)
+        raise
+    return {"id": key}
+
+
+@router.post("", status_code=201)
+async def upload(request: Request):
+    try:
+        entry = Upload.model_validate_json(unquote(request.headers.get("x-material-metadata", "")))
+    except ValidationError as error:
+        raise DomainError(422, "INVALID_METADATA", "请填写 IP、素材类型和有效标签。") from error
+    ip_id = str(entry.ip_id)
+    await run_in_threadpool(authorize_upload, request, ip_id)
+    mime = request.headers.get("content-type", "")
+    if mime not in media_store.FORMATS or (entry.kind == "video") != (mime == "video/mp4"):
+        raise DomainError(415, "INVALID_MEDIA_TYPE", "视频支持 MP4，图片与封面支持 JPEG、PNG、WebP。")
+    length = request.headers.get("content-length")
+    if length and length.isdecimal() and int(length) > media_store.MAX_BYTES:
+        raise DomainError(413, "MEDIA_TOO_LARGE", "单个素材不能超过 2 GB。")
+    directory = storage(request)
+    directory.mkdir(parents=True, exist_ok=True)
+    key = str(uuid4())
+    size = 0
+    with TemporaryDirectory(prefix=".upload-", dir=directory) as temporary:
+        stage = Path(temporary)
+        with (stage / "original").open("wb") as output:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > media_store.MAX_BYTES:
+                    raise DomainError(413, "MEDIA_TOO_LARGE", "单个素材不能超过 2 GB。")
+                if chunk:
+                    await run_in_threadpool(output.write, chunk)
+        if not size:
+            raise DomainError(422, "EMPTY_MEDIA", "请选择非空文件。")
+        return await run_in_threadpool(store_uploaded, request, entry, mime, directory, stage, key, size)
+
+
+@router.put("/{material_id}/tags")
+def edit_tags(material_id: UUID, body: Tags, request: Request):
+    with content_session(request) as (connection, actor):
+        actor.require_operator()
+        row = lock_record(connection, actor, db.material, str(material_id))
+        old, new = materials.save_labels(connection, actor, row["id"], body.tags)
+        if old != new:
+            audit(connection, actor, "material.tags", "material", row["id"], ip_id=row["ip_id"],
+                  before={"tags": old}, after={"tags": new})
+        return {"tags": new}
+
+
+@router.get("/{material_id}/{variant}")
+def media(material_id: UUID, variant: str, request: Request):
+    with content_session(request) as (connection, actor):
+        row = connection.execute(select(db.material).where(
+            db.material.c.id == str(material_id), db.material.c.seed_namespace == actor.seed_namespace,
+        )).mappings().one_or_none()
+        if not row or not materials.can_open(row) or variant not in ("file", "thumbnail"):
+            raise DomainError(404, "NOT_FOUND", "素材文件不可用。")
+        scripting.require_access(actor, row["ip_id"])
+        mime = row["mime"]
+        if row["provider"] == "fixture" and row["object_key"] in MEDIA_TYPES:
+            path = MEDIA_DIR / row["object_key"]
+            if variant == "thumbnail" and row["kind"] == "video":
+                path, mime = MEDIA_DIR / "mock-inspection-thumb.jpg", "image/jpeg"
+        elif row["provider"] == "local" and row["object_key"] == row["id"]:
+            path = storage(request) / row["id"] / ("original" if variant == "file" else "thumbnail.jpg")
+            if variant == "thumbnail":
+                mime = "image/jpeg"
+        else:
+            raise DomainError(404, "NOT_FOUND", "素材文件不可用。")
+        if not path.is_file():
+            raise DomainError(404, "NOT_FOUND", "素材文件不可用。")
+        return FileResponse(path, media_type=mime, headers={
+            "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+        })

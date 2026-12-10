@@ -527,3 +527,81 @@ def test_weekly_capacity_flags_are_independent_and_require_complete_weeks():
         unfinished = capacity_week(monday, end, now, monday, profiles, counts)
         assert not unfinished["complete"]
         assert all(row["below_minimum"] is None and row["below_attainment"] is None for row in unfinished["rows"])
+
+
+def test_workspace_material_upload_search_and_revision_snapshots(data_engine, tmp_path):
+    from urllib.parse import quote
+
+    from app.core import media_store
+
+    settings = config().model_copy(update={"mock_material_directory": tmp_path})
+    with patch("app.main.make_engine", return_value=data_engine), TestClient(create_app(settings)) as client:
+        root = f"{BASE}/workspace"
+        ip = fixture_id("ip_account", 1)
+        login = client.post(f"{root}/auth/login", json={"account_id": fixture_id("user", 1)})
+        csrf = {"X-CSRF-Token": login.json()["csrf_token"]}
+        metadata = {"ip_id": ip, "filename": "工地测试图片.png", "kind": "image",
+                    "tags": ["施工现场", "验收", "施工现场"]}
+        header = {**csrf, "content-type": "image/png", "X-Material-Metadata": quote(json.dumps(metadata))}
+        media_dir = Path(__file__).resolve().parents[1] / "mocks" / "media"
+        payload = (media_dir / "mock-overview.png").read_bytes()
+
+        assert client.post(f"{root}/materials", headers={**header, "X-CSRF-Token": "bad"}, content=payload).status_code == 403
+        assert client.post(f"{root}/materials", headers=header, content=b"invalid").status_code == 422
+        assert client.post(f"{root}/materials", headers={**header, "Content-Length": str(media_store.MAX_BYTES + 1)},
+                           content=payload).status_code == 413
+        with patch("app.core.media_store.MAX_BYTES", 4):
+            assert client.post(f"{root}/materials", headers=header, content=iter([payload])).status_code == 413
+        assert list(tmp_path.iterdir()) == []
+
+        def fake_thumbnail(binary, source, destination, mime):
+            assert mime == "image/png" and source.read_bytes() == payload
+            destination.write_bytes(b"thumbnail")
+
+        with patch("app.core.media_store.thumbnail", side_effect=fake_thumbnail):
+            upload = client.post(f"{root}/materials", headers=header, content=payload)
+        assert upload.status_code == 201
+        material = upload.json()["id"]
+        assert client.get(f"{root}/materials/{material}/file").content == payload
+        assert client.get(f"{root}/materials/{material}/thumbnail").content == b"thumbnail"
+        search = client.get(f"{root}/materials", params={"tags": ["施工现场", "验收"], "q": "工地测试"}).json()
+        assert search["total"] == 1 and search["items"][0]["id"] == material
+        assert search["items"][0]["tags"] == ["施工现场", "验收"]
+        assert client.get(f"{root}/materials", params={"tags": ["施工现场", "不存在"]}).json()["total"] == 0
+
+        draft = client.get(f"{root}/scripts/{fixture_id('script', 34)}").json()
+        entry = {"ip_id": ip, "title": draft["title"], "content": draft["draft_content"],
+                 "materials": [{"material_id": material, "usage_position": "开头"}]}
+        created = client.post(f"{root}/scripts", headers=csrf, json=entry)
+        assert created.status_code == 201
+        key = created.json()["id"]
+        script = f"{root}/scripts/{key}"
+        transitions = f"{script}/transitions"
+        revision = created.json()["revision"]
+        invalid = [{"material_id": fixture_id("material", 2)}]
+        assert client.put(script, headers=csrf, json={
+            **entry, "expected_revision": revision, "materials": invalid,
+        }).status_code == 422
+        assert client.put(script, headers=csrf, json={
+            **entry, "expected_revision": revision, "materials": entry["materials"] * 2,
+        }).status_code == 422
+        for action in ("submit", "approve", "revise"):
+            result = client.post(transitions, headers=csrf, json={
+                "action": action, "expected_revision": revision, "reason": "准备下一版",
+            })
+            assert result.status_code == 200
+            revision = result.json()["revision"]
+        updated = client.put(script, headers=csrf, json={**entry, "expected_revision": revision, "materials": []})
+        assert updated.status_code == 200 and updated.json()["materials"] == []
+        assert updated.json()["revision"] == revision + 1
+        frozen = updated.json()["versions"][0]["materials"]
+        assert [(item["material_id"], item["usage_position"]) for item in frozen] == [(material, "开头")]
+        assert client.get(f"{root}/materials", params={"q": "工地测试"}).json()["items"][0]["references"] == 1
+
+        outsider = client.post(f"{root}/auth/login", json={"account_id": fixture_id("user", 4)})
+        assert outsider.status_code == 200
+        assert client.get(f"{root}/materials/{material}/file").status_code == 404
+        assert client.get(f"{root}/materials/{material}/thumbnail").status_code == 404
+        assert client.get(f"{root}/materials", params={"q": "工地测试"}).json()["total"] == 0
+        assert client.put(f"{root}/materials/{material}/tags", json={"tags": ["测试"]},
+                          headers={"X-CSRF-Token": outsider.json()["csrf_token"]}).status_code == 403

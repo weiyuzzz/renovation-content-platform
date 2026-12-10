@@ -4,6 +4,7 @@ from unicodedata import normalize
 from sqlalchemy import select, update
 
 from app.persistence import tables as db
+from app.services import materials
 from app.services.common import DomainError, add, audit
 from app.services.publication import lock_record
 
@@ -102,8 +103,12 @@ def detail(connection, actor, script_id):
         db.version.c.script_id == script_id, db.version.c.version_no == row["current_version_no"],
         db.plan.c.seed_namespace == actor.seed_namespace, db.plan.c.status == "scheduled",
     ).limit(1)).mappings().first()
+    draft_refs = materials.script_links(connection, actor, db.script_material, db.script_material.c.script_id, [script_id])
+    snapshot_refs = materials.script_links(connection, actor, db.version_material, db.version_material.c.version_id,
+                                          [version["id"] for version in versions])
     return {
-        **row, "versions": [dict(version) for version in versions],
+        **row, "materials": draft_refs.get(script_id, []),
+        "versions": [{**version, "materials": snapshot_refs.get(version["id"], [])} for version in versions],
         "reviews": [dict(review) for review in reviews],
         "check": current_scan(connection, actor, script_id),
         "plan": {**plan, "scheduled_at": plan["scheduled_at"].isoformat() + "Z"} if plan else None,
@@ -116,7 +121,9 @@ def save_draft(connection, actor, draft, script_id=None):
     values = {"ip_id": ip_id, "title": draft.title, "draft_content": draft.content.model_dump(mode="json")}
     if script_id is None:
         lock_record(connection, actor, db.ip, ip_id)
-        return add(connection, db.script, actor, **values, created_by=actor.id, status="draft", revision=1)
+        key = add(connection, db.script, actor, **values, created_by=actor.id, status="draft", revision=1)
+        materials.replace_script_links(connection, actor, key, ip_id, draft.materials)
+        return key
 
     row = script_record(connection, actor, script_id, write=True)
     require_revision(row, draft.expected_revision)
@@ -124,7 +131,8 @@ def save_draft(connection, actor, draft, script_id=None):
         raise DomainError(409, "SCRIPT_LOCKED", "当前状态不能编辑草稿。")
     if row["ip_id"] != ip_id:
         raise DomainError(409, "SCRIPT_IP_LOCKED", "已保存的脚本不能变更所属 IP。")
-    if all(row[key] == value for key, value in values.items()):
+    links_changed = materials.replace_script_links(connection, actor, script_id, ip_id, draft.materials)
+    if not links_changed and all(row[key] == value for key, value in values.items()):
         return script_id
     write_revision(connection, row, **values)
     return script_id

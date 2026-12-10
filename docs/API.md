@@ -121,3 +121,18 @@ stateDiagram-v2
 同一接口另返回 `pending_reviews`（当前待审清单，随 IP 筛选），`comparison`（每个可见且选中的 IP 的周期计划数、实际发布数及各节点覆盖量），以及 `capacity`（筛选范围触及的北京时间自然周）。产能周输出 `start, end, complete, rows`。不完整或尚未结束的周只返回区间内计数。
 
 产能行含 `planned, published, weekly_minimum, status, below_minimum, below_attainment`。计划条数低于当前档案下限、实际数/计划数严格低于 80% 分别提示。暂停或周不完整返回未判定。无下限时下限提示为 `null`，零排期时达成率提示为 `null`。这是开发试算，正式口径见 Q12。
+
+
+### 开发工作台素材库与脚本引用
+
+以下路径以 `/api/v1/mock/workspace` 开头。素材原件与缩略图通过同源会话授权，只有操盘手可上传和改标签。编导可查可见 IP，脚本仅能新增本 IP 的可用素材引用。
+
+| 路径 | 开发契约 |
+| --- | --- |
+| `GET /materials` | 参数 `ip_id, kind, q, tags, ready, page, page_size`。多传 `tags` 时须全部匹配，关键字查文件名或标签。返回 `ips, items, total`。素材含受权文件地址、状态、标签与按脚本去重的引用数。 |
+| `POST /materials` | 请求体直接发送文件，`Content-Type` 声明 MP4、JPEG、PNG 或 WebP。请求头 `X-Material-Metadata` 为经 URI 编码的 JSON，含 `ip_id,kind,filename,tags`，写请求需 CSRF。2 GiB 硬上限，服务端校验文件签名并用 FFmpeg 生成缩略图。成功返回 201 与内部 ID，处理失败可从表单重试。 |
+| `PUT /materials/{id}/tags` | 替换标签，提交 `{"tags":["施工现场"]}`，写审计。 |
+| `GET /materials/{id}/file`、`GET /materials/{id}/thumbnail` | 服务端重验 IP 权限。视频原件支持 HTTP Range。 |
+| `POST /scripts`、`PUT /scripts/{id}` | 可选 `materials: [{material_id,usage_position}]`，省略时保留旧引用，空列表清空草稿引用。更新按 `expected_revision` 原子保存。读取返回当前草稿与各版本自己的引用；提交后冻结版本引用。 |
+
+本轮开发使用私有本地目录。生产对象存储和分片协议继续按 R06 设计。

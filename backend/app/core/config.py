@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, SecretStr
@@ -16,6 +17,8 @@ class Settings(BaseSettings):
     db_user: str | None = None
     db_password: SecretStr | None = None
     db_name: str | None = None
+    mock_material_directory: Path | None = None
+    ffmpeg_binary: str = "ffmpeg"
 
     @property
     def database_url(self) -> URL | None:

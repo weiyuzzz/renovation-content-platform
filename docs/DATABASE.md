@@ -92,3 +92,6 @@ erDiagram
 `20261210_workspace` 增加开发工作台的 `mock_workspace_session`。记录关联的测试用户、Cookie 指纹、CSRF token 和失效时间，受 `seed_namespace` 清理约束。退出后会话删除。本轮 IP 档案表和历史脚本/成片表由服务按数据权限关联统计。
 
 `20261210_script_compliance` 新增 `script_compliance_check`，保存脚本、草稿修订、操作者、词库、范围、命中与中风险说明。提交成功的检测记录关联到对应不可变脚本版本。历史测试版本保留原数据；旧版本无新检测记录时不反补虚构结果。
+
+
+开发迁移 `20261211_material_tags` 增加 `material_tag_link(material_id,label)` 组合主键和标签查询索引。当前为素材级文本标签，使用 NFKC、去空白和大小写归一，分类维度及标签主表保留原设计。私有本地存储使用内部素材 ID 作为目录键，存放原件、JPEG 缩略图；夹具用 `fixture` 来源。版本关联复用 `version_material`，草稿改动不修改旧版本关联。

@@ -26,6 +26,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 engine.dispose()
 
     api = FastAPI(title="家装多IP内容投放管理平台", version="0.1.0", lifespan=lifespan)
+    api.state.settings = config
     api.state.check_database = config.check_database
     api.include_router(health_router, prefix="/api/v1")
 
@@ -43,6 +44,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if mock_data_allowed(config):
         from app.api.mock import router as mock_router
         from app.api.mock_content import router as content_router
+        from app.api.mock_material import router as material_router
         from app.api.mock_workspace import router as workspace_router
 
         @api.middleware("http")
@@ -55,6 +57,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         api.include_router(mock_router, prefix="/api/v1")
         api.include_router(workspace_router, prefix="/api/v1")
         api.include_router(content_router, prefix="/api/v1")
+        api.include_router(material_router, prefix="/api/v1")
     return api
 
 

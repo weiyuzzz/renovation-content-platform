@@ -3,6 +3,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from app.contracts.material import Reference
+
 Line = Annotated[str, StringConstraints(max_length=600)]
 Body = Annotated[str, StringConstraints(max_length=15000)]
 Scope = Literal["general", "local_ads"]
@@ -42,6 +44,7 @@ class ScriptDraft(BaseModel):
     ip_id: UUID
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
     content: ScriptContent
+    materials: list[Reference] | None = Field(default=None, max_length=50)
 
 
 class DraftUpdate(ScriptDraft):

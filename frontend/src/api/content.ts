@@ -1,3 +1,4 @@
+import type { MaterialReference } from './materials'
 import { request, write } from './workspace'
 
 export type State = 'draft' | 'pending_review' | 'changes_requested' | 'approved' | 'scheduled' | 'published'
@@ -43,6 +44,7 @@ export interface Version {
   title: string
   content: ScriptContent
   submitted_at: string
+  materials: MaterialReference[]
 }
 export interface Scan {
   id: string
@@ -62,6 +64,7 @@ export interface Review {
 }
 export interface Script extends Omit<ScriptRow, 'ip_name'> {
   draft_content: ScriptContent
+  materials: MaterialReference[]
   revision: number
   check: Scan | null
   versions: Version[]

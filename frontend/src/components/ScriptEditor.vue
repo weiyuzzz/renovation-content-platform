@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { channels, contentApi, fields, risks, states, type Channel, type Command, type IpOption, type Scan, type Scope, type Script, type ScriptContent } from '../api/content'
+import ScriptMaterials from './ScriptMaterials.vue'
+import type { MaterialReference } from '../api/materials'
 import { ApiError, errorMessage, type Session } from '../api/workspace'
 
 const props = defineProps<{ session: Session; scriptId?: string }>()
@@ -38,8 +40,18 @@ const canReview = computed(() => Boolean(props.session.user.roles.operator && mo
 const currentVersion = computed(() => model.value?.versions.find(version => version.version_no === model.value?.current_version_no))
 const currentScope = computed(() => scope.value === 'general' ? '通用' : '通用与本地推')
 const commandNames: Record<Command, string> = { submit: '提交审核', approve: '通过定稿', return: '退回修改', revise: '发起复修' }
+const references = ref<MaterialReference[]>([])
+const displayMaterials = computed({
+  get: () => canEdit.value ? references.value : currentVersion.value?.materials ?? [],
+  set: (value: MaterialReference[]) => { references.value = value },
+})
+const referencePayload = () => references.value.map(item => ({
+  material_id: item.material_id, usage_position: item.usage_position?.trim() || null,
+}))
+const fingerprint = () => JSON.stringify([form.value, referencePayload()])
 const original = ref('')
-const dirty = computed(() => canEdit.value && JSON.stringify(form.value) !== original.value)
+watch(() => form.value.ip_id, () => { if (!model.value) references.value = [] })
+const dirty = computed(() => canEdit.value && fingerprint() !== original.value)
 const displayScan = computed(() => !dirty.value && scan.value?.scope === scope.value &&
   (!canEdit.value || scan.value?.draft_revision === model.value?.revision) ? scan.value : null)
 const medium = computed(() => displayScan.value?.matches.some(match => match.risk === 'medium'))
@@ -55,7 +67,8 @@ function syncForm(data: Script) {
     platform_copy: { douyin: text(c.platform_copy.douyin), xiaohongshu: text(c.platform_copy.xiaohongshu), wechat_moments: text(c.platform_copy.wechat_moments) },
     alternative_titles: { douyin: joined(c.alternative_titles.douyin), xiaohongshu: joined(c.alternative_titles.xiaohongshu), wechat_moments: joined(c.alternative_titles.wechat_moments) },
   }
-  original.value = JSON.stringify(form.value)
+  references.value = data.materials
+  original.value = fingerprint()
   scan.value = data.check
   comparison.value = [data.versions[1]?.version_no ?? null, data.versions[0]?.version_no ?? null]
 }
@@ -70,7 +83,7 @@ function serialize() {
     alternative_titles: { douyin: lines(f.alternative_titles.douyin), xiaohongshu: lines(f.alternative_titles.xiaohongshu), wechat_moments: lines(f.alternative_titles.wechat_moments) },
     video_tag_references: lines(f.video_tag_references),
   }
-  return { ip_id: f.ip_id, title: f.title.trim(), content: body, ...(model.value ? { expected_revision: model.value.revision } : {}) }
+  return { ip_id: f.ip_id, title: f.title.trim(), content: body, materials: referencePayload(), ...(model.value ? { expected_revision: model.value.revision } : {}) }
 }
 
 function problem(failure: unknown) {
@@ -95,7 +108,7 @@ async function load() {
       scope.value = data.check?.scope ?? 'general'
     } else {
       form.value.ip_id = ips.value[0]?.id ?? ''
-      original.value = JSON.stringify(form.value)
+      original.value = fingerprint()
     }
   } catch (failure) { problem(failure) }
   finally { loading.value = false }
@@ -164,6 +177,13 @@ const diffs = computed(() => {
   if (!old || !next) return []
   const rows = sectionKeys.filter(key => JSON.stringify(old.content[key]) !== JSON.stringify(next.content[key]))
     .map(key => ({ label: fields[key], before: formatted(old.content[key]), after: formatted(next.content[key]) }))
+  const referenceText = (items: MaterialReference[]) => items.map(item =>
+    item.filename + (item.usage_position ? ' · ' + item.usage_position : '')).join('、') || '—'
+  const oldRefs = old.materials.map(item => [item.material_id, item.usage_position])
+  const nextRefs = next.materials.map(item => [item.material_id, item.usage_position])
+  if (JSON.stringify(oldRefs) !== JSON.stringify(nextRefs)) {
+    rows.push({ label: '素材引用', before: referenceText(old.materials), after: referenceText(next.materials) })
+  }
   if (old.title !== next.title) rows.unshift({ label: '脚本标题', before: old.title, after: next.title })
   return rows
 })
@@ -237,6 +257,8 @@ onMounted(load)
           </section>
         </fieldset>
         <aside class="script-side">
+          <ScriptMaterials v-model="displayMaterials" :ip-id="form.ip_id" :editable="canEdit && !busy"
+                           :frozen="!canEdit" @session-expired="emit('sessionExpired')" />
           <section class="directory-surface script-section">
             <h2 id="compliance-scan">合规检测</h2>
             <label>检测范围<select v-model="scope" :disabled="!canEdit || busy" @change="words = undefined; mediumReason = ''">
@@ -277,6 +299,14 @@ onMounted(load)
               <dl class="script-facts"><template v-for="key in sectionKeys" :key="key">
                 <dt>{{ fields[key] }}</dt><dd>{{ formatted(version.content[key]) }}</dd>
               </template></dl>
+              <p class="asset-meta">素材快照</p>
+              <ul v-if="version.materials.length" class="plain-list">
+                <li v-for="item in version.materials" :key="item.material_id">
+                  <a v-if="item.file_url" :href="item.file_url" target="_blank" rel="noopener">{{ item.filename }}</a>
+                  <span v-else>{{ item.filename }}</span><span v-if="item.usage_position"> · {{ item.usage_position }}</span>
+                </li>
+              </ul>
+              <p v-else class="asset-meta">无素材引用</p>
             </details>
             <ul v-if="model.reviews.length" class="plain-list reviews">
               <li v-for="(review, index) in model.reviews" :key="index">

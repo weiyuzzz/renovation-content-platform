@@ -111,6 +111,8 @@ def build_rows():
             provider="fixture", object_key=asset_name if ready else None,
             processing_state="ready" if ready else ("failed" if index % 8 == 0 else "metadata_only"),
         )
+        for label in (("施工现场", "现场记录"), ("封面参考",), ("施工现场", "工地巡检"))[(index - 1) % 3]:
+            add(db.material_tag, material_id=material_id, label=label)
         material_ids.setdefault(ip_id, material_id)
 
     used_versions = []

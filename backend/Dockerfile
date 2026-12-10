@@ -6,7 +6,8 @@ WORKDIR /srv/app
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --create-home --uid 10001 appuser
+    && useradd --create-home --uid 10001 appuser \
+    && install -d -o appuser -g appuser /srv/materials
 
 COPY requirements.txt ./
 RUN python -m pip install --no-cache-dir -r requirements.txt

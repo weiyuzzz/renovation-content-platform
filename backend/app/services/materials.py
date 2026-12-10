@@ -1,0 +1,143 @@
+from collections import defaultdict
+from unicodedata import normalize
+
+from sqlalchemy import delete, func, or_, select, union
+
+from app.persistence import tables as db
+from app.services.common import DomainError, audit
+
+ASSET_PREFIX = "/api/v1/mock/workspace/materials"
+
+
+def labels(values):
+    normalized = sorted({normalize("NFKC", value).casefold().strip() for value in values})
+    if any(not value or len(value) > 50 for value in normalized):
+        raise DomainError(422, "INVALID_TAG", "素材标签须为 1 到 50 个字符。")
+    return normalized
+
+
+def can_open(row):
+    return row["processing_state"] == "ready" and bool(row["object_key"])
+
+
+def describe(row):
+    root = f"{ASSET_PREFIX}/{row['id']}"
+    readable = can_open(row)
+    return {
+        "id": row["id"], "ip_id": row["ip_id"], "kind": row["kind"], "filename": row["filename"],
+        "mime": row["mime"], "bytes": row["bytes"], "state": row["processing_state"],
+        "file_url": f"{root}/file" if readable else None,
+        "thumbnail_url": f"{root}/thumbnail" if readable else None,
+    }
+
+
+def tags_for(connection, actor, ids):
+    rows = connection.execute(select(db.material_tag.c.material_id, db.material_tag.c.label).where(
+        db.material_tag.c.material_id.in_(ids), db.material_tag.c.seed_namespace == actor.seed_namespace,
+    ).order_by(db.material_tag.c.label))
+    result = defaultdict(list)
+    for material_id, label in rows:
+        result[material_id].append(label)
+    return result
+
+
+def save_labels(connection, actor, material_id, values):
+    new = labels(values)
+    old = tags_for(connection, actor, [material_id])[material_id]
+    if old != new:
+        connection.execute(delete(db.material_tag).where(
+            db.material_tag.c.material_id == material_id, db.material_tag.c.seed_namespace == actor.seed_namespace,
+        ))
+        if new:
+            connection.execute(db.material_tag.insert(), [
+                {"material_id": material_id, "label": label, "seed_namespace": actor.seed_namespace}
+                for label in new
+            ])
+    return old, new
+
+
+def script_links(connection, actor, table, owner, reference_ids):
+    if not reference_ids:
+        return {}
+    rows = connection.execute(select(owner, table.c.usage_position, *db.material.c).join(
+        db.material, db.material.c.id == table.c.material_id,
+    ).where(
+        owner.in_(reference_ids), table.c.seed_namespace == actor.seed_namespace,
+        db.material.c.seed_namespace == actor.seed_namespace,
+    ).order_by(db.material.c.filename, db.material.c.id)).mappings()
+    result = defaultdict(list)
+    for row in rows:
+        if actor.can_read_ip(row["ip_id"]):
+            result[row[owner]].append({**describe(row), "material_id": row["id"], "usage_position": row["usage_position"]})
+    return result
+
+
+def replace_script_links(connection, actor, script_id, ip_id, references):
+    if references is None:
+        return False
+    new = {str(link.material_id): link.usage_position or None for link in references}
+    if len(new) != len(references):
+        raise DomainError(422, "DUPLICATE_MATERIAL", "同一个素材只能引用一次。")
+    table = db.script_material
+    scope = (table.c.script_id == script_id, table.c.seed_namespace == actor.seed_namespace)
+    old = dict(connection.execute(select(table.c.material_id, table.c.usage_position).where(*scope)).all())
+    if old == new:
+        return False
+    if new:
+        records = connection.execute(select(db.material).where(
+            db.material.c.id.in_(new), db.material.c.ip_id == ip_id,
+            db.material.c.seed_namespace == actor.seed_namespace,
+        )).mappings().all()
+        if len(records) != len(new) or any(record["id"] not in old and not can_open(record) for record in records):
+            raise DomainError(422, "INVALID_MATERIAL", "请选择当前 IP 下有可用文件的素材。")
+    connection.execute(delete(table).where(*scope))
+    if new:
+        connection.execute(table.insert(), [
+            {"script_id": script_id, "material_id": key, "usage_position": position,
+             "seed_namespace": actor.seed_namespace}
+            for key, position in new.items()
+        ])
+    audit(connection, actor, "script.materials", "script", script_id, ip_id=ip_id,
+          before={"materials": old}, after={"materials": new})
+    return True
+
+
+def list_materials(connection, actor, ip_ids, ip_id, kind, query, filter_tags, ready_only, page, page_size):
+    item = db.material
+    namespace = actor.seed_namespace
+    filters = [item.c.seed_namespace == namespace, item.c.ip_id.in_([ip_id] if ip_id else ip_ids)]
+    if kind:
+        filters.append(item.c.kind == kind)
+    if ready_only:
+        filters.extend((item.c.processing_state == "ready", item.c.object_key.is_not(None)))
+    tag_match = select(db.material_tag.c.material_id).where(db.material_tag.c.seed_namespace == namespace)
+    if query:
+        filters.append(or_(item.c.filename.contains(query, autoescape=True),
+                           item.c.id.in_(tag_match.where(db.material_tag.c.label.contains(query, autoescape=True)))))
+    for label in labels(filter_tags):
+        filters.append(item.c.id.in_(tag_match.where(db.material_tag.c.label == label)))
+    total = connection.scalar(select(func.count()).select_from(item).where(*filters))
+    rows = connection.execute(select(item).where(*filters).order_by(
+        item.c.created_at.desc(), item.c.id,
+    ).offset((page - 1) * page_size).limit(page_size)).mappings().all()
+    row_ids = [row["id"] for row in rows]
+    tags = tags_for(connection, actor, row_ids)
+    draft, frozen, version = db.script_material, db.version_material, db.version
+    links = union(
+        select(draft.c.material_id, draft.c.script_id).where(
+            draft.c.material_id.in_(row_ids), draft.c.seed_namespace == namespace,
+        ),
+        select(frozen.c.material_id, version.c.script_id).join(
+            version, version.c.id == frozen.c.version_id,
+        ).where(frozen.c.material_id.in_(row_ids), frozen.c.seed_namespace == namespace,
+                version.c.seed_namespace == namespace),
+    ).subquery()
+    counts = dict(connection.execute(select(links.c.material_id, func.count()).join(
+        db.script, db.script.c.id == links.c.script_id,
+    ).where(db.script.c.ip_id.in_(ip_ids), db.script.c.seed_namespace == namespace)
+        .group_by(links.c.material_id)).all())
+    return {
+        "total": total,
+        "items": [{**describe(row), "tags": tags[row["id"]], "references": counts.get(row["id"], 0)}
+                  for row in rows],
+    }

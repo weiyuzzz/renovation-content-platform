@@ -99,6 +99,10 @@ material = scoped_table(
     field("mime", 100), Column("bytes", BigInteger), field("provider", 24),
     field("object_key", 512, nullable=True), field("processing_state", 24),
 )
+material_tag = scoped_table(
+    "material_tag_link", parent("material_id", "material", primary=True),
+    Column("label", String(50), primary_key=True, index=True), composite=True,
+)
 script_material = scoped_table(
     "script_material", parent("script_id", "script", primary=True),
     parent("material_id", "material", primary=True), field("usage_position", 120, nullable=True),
