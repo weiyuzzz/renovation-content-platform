@@ -105,8 +105,6 @@ async function loadAudit(page: number, params = auditQuery.value) {
   const query = new URLSearchParams(params)
   query.set('offset', String(page))
   auditData.value = await request<AuditData>('/settings/audit?' + query)
-  const profiles = await request<{ items: { id: string; canonical_name: string }[] }>('/ips')
-  ipNames.value = Object.fromEntries(profiles.items.map(ip => [ip.id, ip.canonical_name]))
   auditQuery.value = params
   offset.value = page
   loaded.value = true
@@ -166,11 +164,12 @@ onMounted(() => {
     const version = Number(new URLSearchParams(location.search).get('version'))
     void run(() => loadWords(Number.isSafeInteger(version) && version > 0 ? version : undefined))
   }
-  if (props.view === 'audit' && auditAccess.value) void run(() => loadAudit(0))
-  if (props.view === 'migration' && operator.value) {
+  if ((props.view === 'audit' && auditAccess.value) || (props.view === 'migration' && operator.value)) {
     void run(async () => {
-      const data = await request<{ items: { id: string; canonical_name: string }[] }>('/ips')
-      ipNames.value = Object.fromEntries(data.items.map(ip => [ip.id, ip.canonical_name]))
+      const requests = [request<{ items: { id: string; canonical_name: string }[] }>('/ips')
+        .then(data => { ipNames.value = Object.fromEntries(data.items.map(ip => [ip.id, ip.canonical_name])) })]
+      if (props.view === 'audit') requests.push(loadAudit(0))
+      await Promise.all(requests)
     })
   }
 })
@@ -184,7 +183,7 @@ onMounted(() => {
       <p v-else-if="view === 'audit'">按操作者、操作、对象或时间查找测试环境的审计记录。</p>
       <p v-else>使用测试数据预检飞书映射，核对通过后导入脚本草稿。</p>
     </header>
-    <nav class="operations-tabs" aria-label="系统设置">
+    <nav class="operations-tabs settings-tabs" aria-label="系统设置">
       <a v-if="operator" href="/settings/users" :aria-current="view === 'users' ? 'page' : undefined">用户与授权</a>
       <a href="/settings/words" :aria-current="view === 'words' ? 'page' : undefined">合规词库</a>
       <a v-if="auditAccess" href="/settings/audit" :aria-current="view === 'audit' ? 'page' : undefined">操作审计</a>

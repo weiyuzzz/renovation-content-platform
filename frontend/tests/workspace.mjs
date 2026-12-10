@@ -25,14 +25,21 @@ async function fit(page) {
 async function login(page, path, name) {
   await page.goto(base + path)
   await page.getByRole('heading', { name: '登录工作台' }).waitFor()
+  const enter = page.getByRole('button', { name: '进入工作台' })
+  await enter.waitFor()
   if (name) {
-    await page.getByRole('button', { name: '更多测试账号' }).click()
-    const chooser = page.getByLabel('选择其他账号')
-    const option = chooser.locator('option').filter({ hasText: name })
-    await option.waitFor({ state: 'attached' })
-    await chooser.selectOption(await option.getAttribute('value'))
+    const shortcut = page.getByRole('radio', { name: new RegExp(name) })
+    if (await shortcut.count()) {
+      await shortcut.check()
+    } else {
+      await page.getByRole('button', { name: '更多测试账号' }).click()
+      const chooser = page.getByLabel('选择其他账号')
+      const option = chooser.locator('option').filter({ hasText: name })
+      await option.waitFor({ state: 'attached' })
+      await chooser.selectOption(await option.getAttribute('value'))
+    }
   }
-  await page.getByRole('button', { name: '进入工作台' }).click()
+  await enter.click()
 }
 
 try {
@@ -81,6 +88,7 @@ try {
   await author.getByRole('heading', { name: '登录工作台' }).waitFor()
   await author.getByRole('button', { name: '更多测试账号' }).click()
   await author.getByLabel('选择其他账号').waitFor()
+  assert.equal(await author.getByRole('radio', { name: new RegExp(username) }).count(), 0)
   assert.equal(await author.locator('option').filter({ hasText: username }).count(), 0)
 
   await editor.getByRole('link', { name: '操作审计' }).click()
