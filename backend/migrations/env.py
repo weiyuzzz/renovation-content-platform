@@ -6,7 +6,9 @@ from app.persistence.tables import metadata
 
 
 def run_migrations() -> None:
-    url = Settings().database_url
+    settings = Settings()
+    settings.validate_startup()
+    url = settings.database_url
     if url is None:
         raise RuntimeError("Set APP_DB_HOST, APP_DB_USER, APP_DB_PASSWORD and APP_DB_NAME.")
 

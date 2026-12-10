@@ -7,6 +7,8 @@ class Base(DeclarativeBase):
 
 
 def make_engine(url: URL) -> Engine:
+    if url.get_backend_name() == "sqlite":
+        return create_engine(url, hide_parameters=True)
     return create_engine(
         url,
         pool_pre_ping=True,

@@ -10,17 +10,17 @@ from app.main import create_app
 
 def settings_with_database() -> Settings:
     return Settings(
-        _env_prefix="S0_TEST_",
+        _env_prefix="S0_TEST_", environment="testing",
         db_host="localhost",
         db_user="test_user",
         db_password="fixture-password",
-        db_name="test_db",
+        db_name="health_test",
         check_database=True,
     )
 
 
 def test_liveness_does_not_depend_on_database() -> None:
-    app = create_app(Settings(_env_prefix="S0_TEST_", check_database=True))
+    app = create_app(Settings(_env_prefix="S0_TEST_", environment="testing", check_database=True))
     with TestClient(app) as client:
         response = client.get("/api/v1/health")
 
@@ -29,7 +29,7 @@ def test_liveness_does_not_depend_on_database() -> None:
 
 
 def test_readiness_with_database_explicitly_disabled() -> None:
-    app = create_app(Settings(_env_prefix="S0_TEST_", check_database=False))
+    app = create_app(Settings(_env_prefix="S0_TEST_", environment="testing", check_database=False))
     with TestClient(app) as client:
         response = client.get("/api/v1/ready")
 
@@ -38,7 +38,7 @@ def test_readiness_with_database_explicitly_disabled() -> None:
 
 
 def test_readiness_when_database_not_configured() -> None:
-    app = create_app(Settings(_env_prefix="S0_TEST_", check_database=True))
+    app = create_app(Settings(_env_prefix="S0_TEST_", environment="testing", check_database=True))
     with TestClient(app) as client:
         response = client.get("/api/v1/ready")
 

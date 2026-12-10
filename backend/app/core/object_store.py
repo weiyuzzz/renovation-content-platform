@@ -24,7 +24,7 @@ class ObjectStore:
     def __init__(self, settings):
         if not settings.minio_access_key or not settings.minio_secret_key:
             raise ValueError("Configure both MinIO access and secret keys.")
-        self.bucket = settings.minio_bucket
+        self.bucket = settings.object_store_bucket
         self.s3 = boto3.client(
             "s3", endpoint_url=settings.minio_endpoint, region_name="us-east-1",
             aws_access_key_id=settings.minio_access_key.get_secret_value(),

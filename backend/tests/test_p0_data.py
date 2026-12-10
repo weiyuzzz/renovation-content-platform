@@ -62,10 +62,15 @@ def test_seed_and_mock_disabled_outside_development_scope(environment, enabled, 
     with pytest.raises(PermissionError):
         initialize(settings, None, reset=True)
     with patch("app.main.make_engine") as mock_engine:
-        with TestClient(create_app(settings)) as app:
-            assert app.get(f"{BASE}/feishu/scripts", headers=OPERATOR).status_code == 404
-            assert "/api/v1/mock/feishu/scripts" not in app.get("/openapi.json").json()["paths"]
-        mock_engine.return_value.dispose.assert_called_once()
+        if enabled:
+            with pytest.raises(RuntimeError), TestClient(create_app(settings)):
+                pass
+            mock_engine.assert_not_called()
+        else:
+            with TestClient(create_app(settings)) as app:
+                assert app.get(f"{BASE}/feishu/scripts", headers=OPERATOR).status_code == 404
+                assert "/api/v1/mock/feishu/scripts" not in app.get("/openapi.json").json()["paths"]
+            mock_engine.return_value.dispose.assert_called_once()
 
 
 def test_exact_seed_counts_and_reset_keeps_unrelated_records(data_engine):
@@ -235,7 +240,7 @@ def test_workspace_session_csrf_scope_and_ip_audit(client, data_engine):
 
 def test_workspace_is_not_registered_in_production(data_engine):
     with patch("app.main.make_engine", return_value=data_engine):
-        with TestClient(create_app(config(environment="production"))) as app:
+        with TestClient(create_app(config("production", False, "content_platform"))) as app:
             assert app.get(f"{BASE}/workspace/accounts").status_code == 404
             assert f"{BASE}/workspace/auth/login" not in app.get("/openapi.json").json()["paths"]
 
@@ -552,7 +557,7 @@ def test_workspace_material_upload_search_and_revision_snapshots(data_engine, tm
                            content=payload).status_code == 413
         with patch("app.core.media_store.MAX_BYTES", 4):
             assert client.post(f"{root}/materials", headers=header, content=iter([payload])).status_code == 413
-        assert list(tmp_path.iterdir()) == []
+        assert list(settings.mock_media_path.iterdir()) == []
 
         def fake_thumbnail(binary, source, destination, mime):
             assert mime == "image/png" and source.read_bytes() == payload
