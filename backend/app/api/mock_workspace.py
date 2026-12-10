@@ -7,11 +7,12 @@ from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, select, update
 
 from app.api.mock_access import mock_identity, mock_transaction
 from app.core.seed_policy import DATASET
 from app.persistence import tables as db
+from app.services import ip_profiles
 from app.services.common import add, audit, DomainError
 
 router = APIRouter(prefix="/mock/workspace", tags=["Mock workspace"])
@@ -133,44 +134,11 @@ def logout(request: Request):
     return response
 
 
-def profile_query(actor):
-    owner_name = select(db.user.c.display_name).where(
-        db.user.c.id == db.ip.c.owner_id, db.user.c.seed_namespace == DATASET,
-    ).scalar_subquery()
-    handle = select(db.platform_account.c.handle).where(
-        db.platform_account.c.ip_id == db.ip.c.id, db.platform_account.c.platform == "douyin",
-        db.platform_account.c.seed_namespace == DATASET, db.platform_account.c.active,
-    ).order_by(db.platform_account.c.id).limit(1).scalar_subquery()
-    script_count = select(func.count()).select_from(db.script).where(
-        db.script.c.ip_id == db.ip.c.id, db.script.c.seed_namespace == DATASET,
-    ).scalar_subquery()
-    video_count = select(func.count()).select_from(db.video.join(db.plan, db.video.c.plan_id == db.plan.c.id)).where(
-        db.plan.c.ip_id == db.ip.c.id, db.video.c.seed_namespace == DATASET, db.plan.c.seed_namespace == DATASET,
-    ).scalar_subquery()
-    query = select(
-        db.ip.c.id, db.ip.c.canonical_name, db.ip.c.positioning, db.ip.c.voice, db.ip.c.audience,
-        db.ip.c.avoid_topics, db.ip.c.must_topics, db.ip.c.owner_id, db.ip.c.status, db.ip.c.weekly_minimum,
-        owner_name.label("owner_name"), handle.label("douyin_handle"),
-        script_count.label("script_count"), video_count.label("published_count"),
-    ).where(db.ip.c.seed_namespace == DATASET)
-    if not actor.roles.intersection({"owner", "operator"}):
-        query = query.where(db.ip.c.id.in_(actor.ip_ids))
-    return query
-
-
-def get_profile(connection, actor, profile_id):
-    row = connection.execute(profile_query(actor).where(db.ip.c.id == profile_id)).mappings().one_or_none()
-    if row is None:
-        raise DomainError(404, "PROFILE_NOT_FOUND", "档案不存在或超出当前账号的访问范围。")
-    return dict(row)
-
-
 @router.get("/ips")
 def list_profiles(request: Request):
     with mock_transaction(request) as connection:
         actor, _, _ = workspace_session(request, connection)
-        items = connection.execute(profile_query(actor).order_by(db.ip.c.canonical_name, db.ip.c.id)).mappings().all()
-        result = {"mode": "mock", "items": [dict(item) for item in items], "editors": []}
+        result = {"mode": "mock", "items": ip_profiles.list_profiles(connection, actor), "editors": []}
         if "operator" in actor.roles:
             result["editors"] = [dict(row) for row in accounts_for_role(connection, "author")]
         return result
@@ -180,7 +148,7 @@ def list_profiles(request: Request):
 def profile(profile_id: UUID, request: Request):
     with mock_transaction(request) as connection:
         actor, _, _ = workspace_session(request, connection)
-        return get_profile(connection, actor, str(profile_id))
+        return ip_profiles.get_profile(connection, actor, str(profile_id))
 
 
 def save_profile(connection, actor, body, profile_id=None):
@@ -192,7 +160,7 @@ def save_profile(connection, actor, body, profile_id=None):
         ).with_for_update())
         if locked is None:
             raise DomainError(404, "PROFILE_NOT_FOUND", "档案已不存在。")
-        before = get_profile(connection, actor, profile_id)
+        before = ip_profiles.get_profile(connection, actor, profile_id)
 
     values = body.model_dump(mode="json", exclude={"douyin_handle"})
     if values["owner_id"]:
@@ -214,7 +182,7 @@ def save_profile(connection, actor, body, profile_id=None):
     if account_id is not None:
         account = {"active": False} if handle is None else {"active": True, "handle": handle}
         connection.execute(update(db.platform_account).where(db.platform_account.c.id == account_id).values(**account))
-    after = get_profile(connection, actor, profile_id)
+    after = ip_profiles.get_profile(connection, actor, profile_id)
     audit(connection, actor, "ip.update" if before else "ip.create", "ip_account", profile_id,
           ip_id=profile_id, before=before, after=after)
     return after
