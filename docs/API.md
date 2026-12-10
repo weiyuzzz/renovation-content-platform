@@ -150,3 +150,20 @@ stateDiagram-v2
 | `POST /material-uploads/{id}/complete` | 集齐分片后合并，校验文件并生成缩略图，返回素材 ID。相同任务重试保持幂等。 |
 
 素材列表新增 `archived` 筛选，默认看在用素材，响应中的 `multipart` 表示是否配置 MinIO。 `PUT /materials/tags/batch` 传 `material_ids,tags`，单批最多 50 条，追加并归一去重，整批事务提交。 `GET /materials/{id}/references` 返回有权查看的脚本、草稿用途或版本号。 `PUT /materials/{id}/archive` 传 `archived: true/false`，可以恢复，存在草稿或历史版本引用时归档返回 409。
+
+## 对标、选题与设置的开发会话接口
+
+以下路径以 `/api/v1/mock/workspace` 为前缀。写操作需会话、CSRF 和服务端角色/IP 授权。
+
+| 方法与路径 | 合同 |
+| --- | --- |
+| GET `/benchmark`、`/benchmark/videos/{id}` | 账号、带来源的采集记录和视频详情。列表支持 `q`（账号名或链接）、`source`、`account_id`、`offset`、`limit`。缺失指标为 `null`，计数为十进制字符串。 |
+| POST `/benchmark/import` | 操盘手导入内置 Mock 或提交人工竞品 DTO，复用外部键及指纹去重。 |
+| GET、POST `/benchmark/videos/{id}/analyses` | 读取当前 IP 范围内的拆解，提交目标 IP、钩子、分段、节奏、转化和结论。老板只读。 |
+| POST `/benchmark/analyses/{id}/topics`、GET `/topics` | 拆解转待写选题，可按 IP 和状态查阅并返回关联脚本。 |
+| PUT `/topics/{id}/status`、POST `/topics/{id}/script` | 更新待写、已排期或已废弃。未废弃选题可启动草稿，重复调用返回同一已有草稿。 |
+| GET、POST `/settings/word-versions` | 查看当前或指定版本。操盘手按 `expected_version` 发布完整词条快照，或以 `restore_version` 恢复为一个新的版本。 |
+| GET `/scripts/{id}/compliance-history` | 按 `scope`、`offset` 查看原词库版本、结果、命中和时间，遵守脚本读取权限。 |
+| GET `/settings/audit` | 老板、操盘手查询。支持 `actor_id`、完整 `action`、`object_id`、起始包含和结束不包含的时间戳、`offset`。返回审计元数据。 |
+| GET `/migration/feishu/sample` | 操盘手下载 `fixture-v1` JSON 示例。 |
+| POST `/migration/feishu/preflight`、`/migration/feishu/apply` | `mapping_version=fixture-v1`。省略 `records` 读取内置 Mock，提供数组视为人工测试导入（每批最多 200 行）。报告含逐行问题、状态和按 IP 汇总。导入重新检查，任何错误拒绝整批。相同来源键和指纹重跑跳过，内容冲突拒绝。 |

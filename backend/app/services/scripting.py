@@ -156,7 +156,7 @@ def current_word_set(connection, actor, scope):
     terms = connection.execute(select(db.word.c.term, db.word.c.normalized_term, db.word.c.risk,
                                       db.word.c.category, db.word.c.platform_scope).where(
         db.word.c.word_set_id == word_set["id"], db.word.c.seed_namespace == actor.seed_namespace,
-        db.word.c.platform_scope.in_(allowed),
+        db.word.c.platform_scope.in_(allowed), db.word.c.enabled.is_(True),
     ).order_by(db.word.c.id)).mappings().all()
     return word_set, terms
 

@@ -8,12 +8,22 @@ import ScriptEditor from './components/ScriptEditor.vue'
 import PublicationDetail from './components/PublicationDetail.vue'
 import OperationsDashboard from './components/OperationsDashboard.vue'
 import MaterialsLibrary from './components/MaterialsLibrary.vue'
+import BenchmarkWorkspace from './components/BenchmarkWorkspace.vue'
+import SettingsWorkspace from './components/SettingsWorkspace.vue'
 import ScheduleCalendar from './components/ScheduleCalendar.vue'
 import { errorMessage, workspace, type Session } from './api/workspace'
 
 const path = ref(location.pathname)
 const publicationId = computed(() => path.value.startsWith('/schedule/') ? path.value.split('/')[2] : undefined)
-const mode = computed(() => path.value === '/materials' ? 'materials' : path.value === '/dashboard' ? 'dashboard' : (path.value === '/schedule' || publicationId.value) ? 'schedule' : path.value.startsWith('/scripts') ? 'scripts' : 'ips')
+const mode = computed(() => {
+  if (path.value === '/benchmark' || path.value === '/topics') return 'benchmark'
+  if (path.value.startsWith('/settings/')) return 'settings'
+  if (path.value === '/materials') return 'materials'
+  if (path.value === '/dashboard') return 'dashboard'
+  if (path.value === '/schedule' || publicationId.value) return 'schedule'
+  return path.value.startsWith('/scripts') ? 'scripts' : 'ips'
+})
+const settingsView = computed(() => path.value.endsWith('/audit') ? 'audit' : path.value.endsWith('/migration') ? 'migration' : 'words')
 const editingScript = computed(() => path.value.startsWith('/scripts/'))
 const scriptId = computed(() => editingScript.value && path.value !== '/scripts/new' ? path.value.split('/')[2] : undefined)
 const session = ref<Session | null>(null)
@@ -64,6 +74,8 @@ onMounted(async () => {
   <LoginPage v-else-if="!session" @sign-in="signedIn" />
   <WorkspaceShell v-else :section="mode" :session="session" :signing-out="signingOut" :error="error" @logout="signOut">
     <PublicationDetail v-if="publicationId" :plan-id="publicationId" :session="session" @session-expired="signedOut" />
+    <BenchmarkWorkspace v-else-if="mode === 'benchmark'" :session="session" :view="path === '/topics' ? 'topics' : 'benchmark'" @session-expired="signedOut" />
+    <SettingsWorkspace v-else-if="mode === 'settings'" :session="session" :view="settingsView" @session-expired="signedOut" />
     <OperationsDashboard v-else-if="mode === 'dashboard'" @session-expired="signedOut" />
     <MaterialsLibrary v-else-if="mode === 'materials'" :session="session" @session-expired="signedOut" />
     <ScheduleCalendar v-else-if="mode === 'schedule'" :session="session" @session-expired="signedOut" />

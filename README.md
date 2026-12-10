@@ -99,3 +99,26 @@ Invoke-RestMethod http://127.0.0.1:8000/api/v1/mock/feishu/scripts -Headers $moc
 在本地 `.env` 中设置 `MATERIAL_MINIO_ENDPOINT=http://minio:9000`、`MINIO_ROOT_USER` 和 `MINIO_ROOT_PASSWORD`，可选 `MATERIAL_MINIO_BUCKET`，默认 `content-materials-dev`。运行 `docker compose --profile assets up --build`，并按已有迁移／种子流程升级数据库。接入本机 MinIO 时，后端使用 `APP_MINIO_ENDPOINT`、`APP_MINIO_ACCESS_KEY`、`APP_MINIO_SECRET_KEY`、`APP_MINIO_BUCKET`。初次上传可创建开发私有桶。目标运行环境可预置私有桶和专用服务账号。浏览器使用安全来源（HTTPS 或 localhost）计算 SHA-256。
 
 相同 IP、素材类型和原文件可在最近一次开始后的 24 小时内重复选择以续传。过期任务再次选择时会重新建立上传；无人继续的暂存分片清理由存储生命周期管理。正式运维需配置和验证该规则。
+
+## 无 Docker 的本机模拟演示
+
+后端使用 Python 3.12，前端使用 Node.js 22.12 或更新版本。视频上传需要本机 FFmpeg。后端启动时在项目根目录的 `data/preview` 创建隔离 SQLite 库，应用迁移并补齐种子。再次启动会保留演示编辑。
+
+从项目根目录进入后端，在终端一执行：
+
+```sh
+cd backend
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-dev.txt
+.venv/bin/python -m seeds.preview
+```
+
+从项目根目录进入前端，在终端二执行：
+
+```sh
+cd frontend
+npm ci
+npm run dev
+```
+
+打开 [工作台](http://127.0.0.1:5173/)，选择操盘手查看「对标与选题」及「系统设置」。后端仅监听本机。使用不同端口时，通过 `seeds.preview --port` 和前端 `API_PROXY_TARGET` 配对配置。该方式用于开发演示和自动验证。MySQL、MinIO 和实际账号仍走各自的部署与验收流程。

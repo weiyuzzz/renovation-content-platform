@@ -2,7 +2,7 @@
 import { nextTick, ref } from 'vue'
 import type { Session } from '../api/workspace'
 
-defineProps<{ section: 'ips' | 'scripts' | 'schedule' | 'dashboard' | 'materials'; session: Session; signingOut: boolean; error: string }>()
+defineProps<{ section: 'ips' | 'scripts' | 'schedule' | 'dashboard' | 'materials' | 'benchmark' | 'settings'; session: Session; signingOut: boolean; error: string }>()
 const emit = defineEmits<{ logout: [] }>()
 const location = window.location
 const open = ref(false)
@@ -18,9 +18,10 @@ const sections = [
   { key: 'materials', text: '素材库', url: '/materials' },
   { key: 'scripts', text: '脚本工坊', url: '/scripts' },
   { key: 'schedule', text: '排期日历', url: '/schedule' },
+  { key: 'benchmark', text: '对标与选题', url: '/benchmark' },
   { key: 'dashboard', text: '运营看板', url: '/dashboard' },
+  { key: 'settings', text: '系统设置', url: '/settings/words' },
 ]
-const upcoming = ['对标与选题']
 </script>
 
 <template>
@@ -50,10 +51,6 @@ const upcoming = ['对标与选题']
         <a v-for="item in sections" :key="item.key" :href="item.url" class="nav-entry"
            :class="{ 'nav-current': item.key === section }" :aria-current="item.key === section ? 'page' : undefined"
            @click="event => { if (item.key === section && (location.pathname === item.url || (location.pathname === '/' && item.key === 'ips'))) { event.preventDefault(); closeMenu() } }">{{ item.text }}</a>
-        <div class="nav-upcoming">
-          <span class="nav-caption">后续模块</span>
-          <ul><li v-for="module in upcoming" :key="module">{{ module }}</li></ul>
-        </div>
       </nav>
     </aside>
     <main id="workspace-main" class="workspace-main" tabindex="-1">

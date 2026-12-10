@@ -63,6 +63,7 @@ export interface Review {
   created_at: string
 }
 export interface Script extends Omit<ScriptRow, 'ip_name'> {
+  topic_id: string | null
   draft_content: ScriptContent
   materials: MaterialReference[]
   revision: number
