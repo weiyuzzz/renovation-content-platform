@@ -25,7 +25,7 @@ def visibility(actor, column):
 def require_access(actor, ip_id, *, write=False):
     if not actor.can_read_ip(ip_id):
         raise DomainError(404, "NOT_FOUND", "记录不存在或超出当前 IP 权限。")
-    if write and not actor.roles.intersection({"operator", "author"}):
+    if write and not actor.can_write_ip(ip_id):
         raise DomainError(403, "FORBIDDEN", "当前账号只能查看脚本。")
 
 
@@ -48,7 +48,7 @@ def script_record(connection, actor, script_id, *, write=False):
 
 
 def scoped_ips(connection, actor):
-    return [dict(row) for row in connection.execute(select(
+    return [{**row, "can_write": actor.can_write_ip(row["id"])} for row in connection.execute(select(
         db.ip.c.id, db.ip.c.canonical_name, db.ip.c.status, db.ip.c.positioning,
         db.ip.c.voice, db.ip.c.audience, db.ip.c.avoid_topics, db.ip.c.must_topics, db.ip.c.weekly_minimum,
     ).where(db.ip.c.seed_namespace == actor.seed_namespace, visibility(actor, db.ip.c.id))
@@ -156,7 +156,7 @@ def current_word_set(connection, actor, scope):
     terms = connection.execute(select(db.word.c.term, db.word.c.normalized_term, db.word.c.risk,
                                       db.word.c.category, db.word.c.platform_scope).where(
         db.word.c.word_set_id == word_set["id"], db.word.c.seed_namespace == actor.seed_namespace,
-        db.word.c.platform_scope.in_(allowed),
+        db.word.c.platform_scope.in_(allowed), db.word.c.enabled.is_(True),
     ).order_by(db.word.c.id)).mappings().all()
     return word_set, terms
 

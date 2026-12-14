@@ -26,6 +26,9 @@ class Actor:
     def can_read_ip(self, ip_id: str) -> bool:
         return bool(self.roles & {"owner", "operator"}) or ("author" in self.roles and ip_id in self.ip_ids)
 
+    def can_write_ip(self, ip_id: str) -> bool:
+        return "operator" in self.roles or ("author" in self.roles and ip_id in self.ip_ids)
+
     def require_operator(self) -> None:
         if "operator" not in self.roles:
             raise DomainError(403, "FORBIDDEN", "此操作需要操盘手权限。")

@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy import URL
 
 from app.api.health import router as health_router
 from app.core.config import Settings
@@ -11,12 +12,15 @@ from app.core.seed_policy import mock_data_allowed
 from app.services.common import DomainError
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, preview_database: URL | None = None) -> FastAPI:
     config = settings if settings is not None else Settings()
+
+    if preview_database is not None and not mock_data_allowed(config):
+        raise ValueError("The preview database requires an isolated mock environment.")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        url = config.database_url if config.check_database else None
+        url = (preview_database or config.database_url) if config.check_database else None
         engine = make_engine(url) if url is not None else None
         app.state.engine = engine
         try:
@@ -44,9 +48,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     if mock_data_allowed(config):
         from app.api.mock import router as mock_router
+        from app.api.mock_benchmark import router as benchmark_router
         from app.api.mock_content import router as content_router
         from app.api.mock_material import router as material_router
+        from app.api.mock_migration import router as migration_router
         from app.api.mock_multipart import router as multipart_router
+        from app.api.mock_settings import router as settings_router
+        from app.api.mock_users import router as users_router
         from app.api.mock_workspace import router as workspace_router
 
         @api.middleware("http")
@@ -57,7 +65,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return response
 
         api.include_router(mock_router, prefix="/api/v1")
+        api.include_router(users_router, prefix="/api/v1")
         api.include_router(workspace_router, prefix="/api/v1")
+        api.include_router(benchmark_router, prefix="/api/v1")
+        api.include_router(migration_router, prefix="/api/v1")
+        api.include_router(settings_router, prefix="/api/v1")
         api.include_router(content_router, prefix="/api/v1")
         api.include_router(material_router, prefix="/api/v1")
         api.include_router(multipart_router, prefix="/api/v1")

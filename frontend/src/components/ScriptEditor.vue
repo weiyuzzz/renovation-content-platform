@@ -3,7 +3,8 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { channels, contentApi, fields, risks, states, type Channel, type Command, type IpOption, type Scan, type Scope, type Script, type ScriptContent } from '../api/content'
 import ScriptMaterials from './ScriptMaterials.vue'
 import type { MaterialReference } from '../api/materials'
-import { ApiError, errorMessage, type Session } from '../api/workspace'
+import { chinaTime } from '../api/operations'
+import { ApiError, errorMessage, request, type Session } from '../api/workspace'
 
 const props = defineProps<{ session: Session; scriptId?: string }>()
 const emit = defineEmits<{ sessionExpired: [] }>()
@@ -19,6 +20,14 @@ const mediumReason = ref('')
 const reviewReason = ref('')
 const pendingAction = ref<'return' | 'revise' | null>(null)
 const words = ref<{ word_version: number; items: { term: string; risk: keyof typeof risks; platform_scope: Scope }[] }>()
+const historyOpen = ref(false)
+const historyScope = ref<Scope | ''>('')
+const historyRows = ref<(Scan & { created_at: string })[]>([])
+const historyOffset = ref(0)
+const historyMore = ref(false)
+const historyLoading = ref(false)
+const historyError = ref('')
+const scanOutcomes = { blocked: '已拦截', clear: '已通过', needs_reason: '需要说明' }
 const comparison = ref<[number | null, number | null]>([null, null])
 const channelsOrder = Object.keys(channels) as Channel[]
 const before = ['content_provider', 'construction_phase'] as const
@@ -34,8 +43,9 @@ const form = ref({
   alternative_titles: { douyin: '', xiaohongshu: '', wechat_moments: '' },
 })
 const selectedIp = computed(() => ips.value.find(ip => ip.id === form.value.ip_id))
-const editableRole = computed(() => Boolean(props.session.user.roles.operator || props.session.user.roles.author))
-const canEdit = computed(() => editableRole.value && (!model.value || ['draft', 'changes_requested'].includes(model.value.status)))
+const writableIps = computed(() => ips.value.filter(ip => ip.can_write))
+const canWriteSelectedIp = computed(() => selectedIp.value?.can_write === true)
+const canEdit = computed(() => canWriteSelectedIp.value && (!model.value || ['draft', 'changes_requested'].includes(model.value.status)))
 const canReview = computed(() => Boolean(props.session.user.roles.operator && model.value?.status === 'pending_review'))
 const currentVersion = computed(() => model.value?.versions.find(version => version.version_no === model.value?.current_version_no))
 const currentScope = computed(() => scope.value === 'general' ? '通用' : '通用与本地推')
@@ -107,7 +117,7 @@ async function load() {
       syncForm(data)
       scope.value = data.check?.scope ?? 'general'
     } else {
-      form.value.ip_id = ips.value[0]?.id ?? ''
+      form.value.ip_id = writableIps.value[0]?.id ?? ''
       original.value = fingerprint()
     }
   } catch (failure) { problem(failure) }
@@ -136,6 +146,7 @@ async function run(action: 'save' | 'check' | Command) {
     else if (action === 'check') {
       scan.value = await contentApi.check(draft.id, draft.revision, scope.value, props.session.csrf_token)
       notice.value = '合规检测已完成。'
+      if (historyOpen.value) void loadHistory()
     } else {
       const changed = await contentApi.act(draft.id, {
         action, expected_revision: draft.revision, scope: scope.value,
@@ -155,6 +166,25 @@ async function showWords() {
   error.value = ''
   try { words.value = await contentApi.words(scope.value) }
   catch (failure) { problem(failure) }
+}
+
+async function loadHistory(offset = 0) {
+  if (!model.value || historyLoading.value) return
+  historyLoading.value = true
+  historyError.value = ''
+  const query = new URLSearchParams({ offset: String(offset) })
+  if (historyScope.value) query.set('scope', historyScope.value)
+  try {
+    const data = await request<{ items: typeof historyRows.value; has_more: boolean }>(
+      '/scripts/' + model.value.id + '/compliance-history?' + query,
+    )
+    historyRows.value = data.items
+    historyMore.value = data.has_more
+    historyOffset.value = offset
+  } catch (failure) {
+    if (failure instanceof ApiError && failure.status === 401) emit('sessionExpired')
+    else historyError.value = errorMessage(failure)
+  } finally { historyLoading.value = false }
 }
 
 function fieldName(path: string) {
@@ -207,7 +237,7 @@ onMounted(load)
           <button type="button" class="button secondary" :disabled="busy" @click="pendingAction = 'return'">退回修改</button>
           <button type="button" class="button primary" :disabled="busy" @click="run('approve')">通过定稿</button>
         </template>
-        <template v-else-if="model?.status === 'approved' && editableRole">
+        <template v-else-if="model?.status === 'approved' && canWriteSelectedIp">
           <button type="button" class="button secondary" @click="pendingAction = 'revise'">发起复修</button>
           <a v-if="session.user.roles.operator && currentVersion" class="button primary"
              :href="'/schedule?version=' + currentVersion.id">安排排期</a>
@@ -219,7 +249,8 @@ onMounted(load)
     <p v-if="loading" class="inline-message" role="status">正在读取脚本…</p>
     <p v-if="error" class="inline-message error editor-feedback" role="alert">{{ error }} <a v-if="displayScan?.matches.length" href="#compliance-scan">查看命中项</a></p>
     <p v-if="notice" class="inline-message success editor-feedback" role="status">{{ notice }}</p>
-    <template v-if="!loading && (model || (!scriptId && ips.length))">
+    <p v-if="!loading && !error && !scriptId && !writableIps.length" class="inline-message">当前账号没有可以编写脚本的 IP。</p>
+    <template v-if="!loading && (model || (!scriptId && writableIps.length))">
       <div v-if="pendingAction" class="directory-surface review-prompt">
         <label>{{ pendingAction === 'return' ? '退回原因' : '复修原因' }}<textarea v-model="reviewReason" rows="2" maxlength="2000"></textarea></label>
         <div class="editor-actions"><button class="button secondary" @click="pendingAction = null; reviewReason = ''">取消</button>
@@ -232,7 +263,7 @@ onMounted(load)
             <h2>脚本信息</h2>
             <div class="script-field-grid">
               <label>脚本标题<input v-model="form.title" maxlength="255"></label>
-              <label>所属 IP<select v-model="form.ip_id" :disabled="Boolean(model)"><option v-for="ip in ips" :key="ip.id" :value="ip.id">{{ ip.canonical_name }}</option></select></label>
+              <label>所属 IP<select v-model="form.ip_id" :disabled="Boolean(model)"><option v-for="ip in model ? ips : writableIps" :key="ip.id" :value="ip.id">{{ ip.canonical_name }}</option></select></label>
               <label v-for="key in before" :key="key">{{ fields[key] }}<input v-model="form[key]" maxlength="600"></label>
             </div>
           </section>
@@ -261,6 +292,7 @@ onMounted(load)
                            :frozen="!canEdit" @session-expired="emit('sessionExpired')" />
           <section class="directory-surface script-section">
             <h2 id="compliance-scan">合规检测</h2>
+            <a v-if="model?.topic_id" :href="'/topics#topic-' + model.topic_id">查看来源选题</a>
             <label>检测范围<select v-model="scope" :disabled="!canEdit || busy" @change="words = undefined; mediumReason = ''">
               <option value="general">通用</option><option value="local_ads">通用与本地推</option>
             </select></label>
@@ -281,6 +313,30 @@ onMounted(load)
               <summary>查看当前词库</summary>
               <ul v-if="words" class="plain-list"><li v-for="item in words.items" :key="item.term + item.platform_scope">
                 <span class="status" :data-status="item.risk">{{ risks[item.risk] }}</span> {{ item.term }}</li></ul>
+            </details>
+            <details v-if="model" @toggle="event => { historyOpen = (event.target as HTMLDetailsElement).open; if (historyOpen) loadHistory() }">
+              <summary>检测历史</summary>
+              <label>历史范围<select v-model="historyScope" :disabled="historyLoading" @change="loadHistory()">
+                <option value="">全部范围</option><option value="general">通用</option><option value="local_ads">通用与本地推</option>
+              </select></label>
+              <p v-if="historyLoading" role="status">正在加载检测记录…</p>
+              <p v-if="historyError" class="inline-message error" role="alert">{{ historyError }}</p>
+              <button v-if="historyError" type="button" class="button secondary" @click="loadHistory()">重新加载检测历史</button>
+              <p v-else-if="!historyLoading && !historyRows.length">该范围内没有检测记录。</p>
+              <ul v-if="historyRows.length && !historyError" class="plain-list">
+                <li v-for="row in historyRows" :key="row.id">
+                  <a :href="'/settings/words?version=' + row.word_version">词库 v{{ row.word_version }}</a>
+                  · {{ scanOutcomes[row.outcome] }} · {{ row.matches.length }} 项命中
+                  <p>{{ row.scope === 'general' ? '通用' : '通用与本地推' }} · {{ chinaTime(row.created_at) }}</p>
+                  <ul v-if="row.matches.length">
+                    <li v-for="(match, index) in row.matches" :key="index">{{ match.term }} · {{ fieldName(match.field) }}</li>
+                  </ul>
+                </li>
+              </ul>
+              <div v-if="historyOffset || historyMore" class="operations-actions">
+                <button type="button" class="button secondary" :disabled="historyLoading || !historyOffset" @click="loadHistory(historyOffset - 50)">上一页</button>
+                <button type="button" class="button secondary" :disabled="historyLoading || !historyMore" @click="loadHistory(historyOffset + 50)">下一页</button>
+              </div>
             </details>
           </section>
           <section v-if="selectedIp" class="directory-surface script-section">

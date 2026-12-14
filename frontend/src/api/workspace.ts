@@ -73,7 +73,7 @@ export function write(method: string, body?: object, csrf?: string): RequestInit
 }
 
 export const workspace = {
-  accounts: () => request<{ items: Account[] }>('/accounts'),
+  accounts: (all = false) => request<{ items: Account[] }>('/accounts' + (all ? '?all_accounts=true' : '')),
   session: () => request<Session>('/auth/session'),
   signIn: (accountId: string) => request<Session>('/auth/login', write('POST', { account_id: accountId })),
   signOut: (csrf: string) => request<void>('/auth/logout', write('POST', undefined, csrf)),

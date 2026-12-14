@@ -1,6 +1,6 @@
 from sqlalchemy import (
     JSON, BigInteger, Boolean, CheckConstraint, Column, DateTime, ForeignKey,
-    Integer, Numeric, String, Table, Text, UniqueConstraint, func,
+    Integer, Numeric, String, Table, Text, UniqueConstraint, func, true,
 )
 
 from sqlalchemy.dialects import mysql
@@ -146,6 +146,7 @@ word_set = scoped_table(
 word = scoped_table(
     "forbidden_word", parent("word_set_id", "word_set"), field("term", 160), field("normalized_term", 160),
     field("category", 24), field("risk", 12), field("platform_scope", 16),
+    Column("enabled", Boolean, nullable=False, server_default=true()),
     UniqueConstraint("word_set_id", "normalized_term", "platform_scope", name="uq_word_scope"),
 )
 compliance_check = scoped_table(

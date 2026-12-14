@@ -5,6 +5,8 @@ import { errorMessage, roleNames, workspace, type Account, type Session } from '
 const emit = defineEmits<{ signIn: [session: Session] }>()
 const choices = ref<Account[]>([])
 const selected = ref('')
+const showMore = ref(false)
+const extraSelection = ref('')
 const loading = ref(true)
 const submitting = ref(false)
 const error = ref('')
@@ -23,12 +25,27 @@ async function load() {
   }
 }
 
+async function toggleAccounts() {
+  if (showMore.value) {
+    showMore.value = false
+    extraSelection.value = ''
+    return
+  }
+  try {
+    const defaults = new Set(choices.value.map(account => account.id))
+    extraAccounts.value = (await workspace.accounts(true)).items.filter(account => !defaults.has(account.id))
+    showMore.value = true
+  } catch (failure) { error.value = errorMessage(failure) }
+}
+
+const extraAccounts = ref<Account[]>([])
+
 async function signIn() {
   if (!selected.value || submitting.value) return
   submitting.value = true
   error.value = ''
   try {
-    emit('signIn', await workspace.signIn(selected.value))
+    emit('signIn', await workspace.signIn(extraSelection.value || selected.value))
   } catch (failure) {
     error.value = errorMessage(failure)
   } finally {
@@ -55,7 +72,7 @@ onMounted(load)
         <fieldset class="account-list" :disabled="submitting" v-if="choices.length">
           <legend class="sr-only">测试账号</legend>
           <label v-for="account in choices" :key="account.id" class="account-option">
-            <input type="radio" name="demo-account" :value="account.id" v-model="selected">
+            <input type="radio" name="demo-account" :value="account.id" v-model="selected" @change="extraSelection = ''">
             <span class="account-name">
               <strong>{{ roleNames[account.role] }}</strong>
               <span>{{ roleDetails[account.role] }}</span>
@@ -65,6 +82,20 @@ onMounted(load)
         </fieldset>
         <p v-else-if="loading" role="status" class="inline-message">正在读取测试账号…</p>
         <p v-else-if="!error" class="inline-message">暂无可用测试账号。</p>
+        <div v-if="choices.length" class="demo-more-accounts">
+          <button type="button" class="button secondary" :disabled="submitting" :aria-expanded="showMore" @click="toggleAccounts">
+            {{ showMore ? '收起测试账号' : '更多测试账号' }}
+          </button>
+          <label v-if="showMore && extraAccounts.length">选择其他账号
+            <select v-model="extraSelection" :disabled="submitting">
+              <option value="">使用上方已选账号</option>
+              <option v-for="account in extraAccounts" :key="account.id" :value="account.id">
+                {{ account.display_name }} · {{ account.username }} · {{ roleNames[account.role] }}
+              </option>
+            </select>
+          </label>
+          <p v-else-if="showMore">没有其他可登录的测试账号。</p>
+        </div>
         <p v-if="error" role="alert" class="inline-message error">{{ error }}</p>
         <button v-if="choices.length" class="button primary sign-in-submit" type="submit" :disabled="submitting || !selected">
           {{ submitting ? '正在登录…' : '进入工作台' }}

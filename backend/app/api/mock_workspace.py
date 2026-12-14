@@ -84,13 +84,20 @@ def workspace_session(request, connection, *, write=False):
 
 
 @router.get("/accounts")
-def demo_accounts(request: Request):
+def demo_accounts(request: Request, all_accounts: bool = False):
     with mock_transaction(request) as connection:
         items = []
         for role in WORKSPACE_ROLES:
-            account = accounts_for_role(connection, role).first()
-            if account is not None:
+            matches = accounts_for_role(connection, role)
+            if all_accounts:
+                items.extend({**account, "role": role} for account in matches)
+            elif (account := matches.first()) is not None:
                 items.append({**account, "role": role})
+        if all_accounts:
+            unique = {}
+            for account in items:
+                unique.setdefault(account["id"], account)
+            items = list(unique.values())
         return {"mode": "mock", "items": items}
 
 
