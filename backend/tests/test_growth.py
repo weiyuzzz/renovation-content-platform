@@ -116,3 +116,12 @@ def test_leads(growth):
                 assert other.get(report + "first").json()["total"]["acquisition_cost"] == "120.00"
             else:
                 assert other.get(report + "first").status_code == 403
+
+
+def test_refuse_v1_or_missing_key(tmp_path):
+    database = tmp_path / "accounts_test.sqlite"
+    database.write_bytes(b"unchanged")
+    with pytest.raises(ValueError, match="客资密钥"):
+        prepare(tmp_path, token_urlsafe(20))
+    assert database.read_bytes() == b"unchanged"
+    assert not (tmp_path / "lead.key").exists()

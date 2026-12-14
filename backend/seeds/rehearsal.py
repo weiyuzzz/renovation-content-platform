@@ -41,9 +41,12 @@ def prepare(directory, password):
     if key_file.is_symlink():
         raise ValueError("密钥不能使用符号链接。")
     if not key_file.exists():
+        if Path(settings.database_url.database).exists():
+            raise ValueError("目录中已有数据库但缺少客资密钥。请保留原库，改用独立二期目录或恢复原密钥。")
         key_file.touch(mode=0o600, exist_ok=False)
         key_file.write_bytes(Fernet.generate_key())
     settings.lead_key = SecretStr(key_file.read_text(encoding="ascii"))
+    Fernet(settings.lead_key.get_secret_value())  # Validate key before touching the database.
     settings.validate_startup()
     engine = make_engine(settings.database_url)
     try:
@@ -71,7 +74,7 @@ def prepare(directory, password):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--directory", type=Path, default=BACKEND.parent / "data" / "rehearsal")
+    parser.add_argument("--directory", type=Path, default=BACKEND.parent / "data" / "growth-rehearsal")
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
     try:

@@ -92,3 +92,5 @@ RC3 · python -m pytest -q 67 通过，npm run build 通过。Chromium 1440 和 
 V1.1 · tests/test_growth.py 验证跨计划 30.12 元、4 表单的账号日成本 7.53 元，检查非法金额、冲突及回滚。前端构建通过。
 
 V1.2 · tests/test_growth.py 使用两个成片验证首末触、手机号去重、签约、跨角色、脱敏及审计。frontend/tests/account.mjs 以手机视口验证从投放占位到签约及归因。
+
+二期容量 · backend 下 python -m pytest -qs tests/volume_rehearsal.py，10 个计划 × 31 天共 310 条，合计 17053.10 元、1705 张表单，重复导入返回 409。10 万合成客资，SQLite TestClient 五次请求中位耗时，阶段筛选首屏 27.2 ms，第 2400 页 162.2 ms，末触归因 552.4 ms。仅代表本地样本，不含真实并发、网络和页面渲染。

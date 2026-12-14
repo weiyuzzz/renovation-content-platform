@@ -4,7 +4,7 @@ V1.1 和 V1.2 为用户路线表中的两个开发批次，对应二期 2.0.0-al
 
 ## 启动
 
-在二期分支按 [独立账号演练](ACCOUNT-REHEARSAL.md) 安装新版依赖。将 --directory 指向全新的私有目录。演练命令建立独立 SQLite 库、隔离素材目录和随机 lead.key，密钥不要提交或分享。开发环境另接测试 MySQL 时需单独通过 APP_LEAD_KEY 提供稳定的 Fernet 密钥，数据库、密钥分离保管和备份。仅在独立账号 development 或 testing 环境挂载 /growth 接口，Mock、预发布、正式环境均不启用二期接口。仅使用虚构测试资料。
+在二期分支按 [独立账号演练](ACCOUNT-REHEARSAL.md) 安装新版依赖。默认使用 data/growth-rehearsal/。如显式提供 --directory，请指向全新的私有目录。已有数据库缺少密钥时会拒绝启动，以免意外升级一期演练库。演练命令建立独立 SQLite 库、隔离素材目录和随机 lead.key，密钥不要提交或分享。开发环境另接测试 MySQL 时需单独通过 APP_LEAD_KEY 提供稳定的 Fernet 密钥，数据库、密钥分离保管和备份。仅在独立账号 development 或 testing 环境挂载 /growth 接口，Mock、预发布、正式环境均不启用二期接口。仅使用虚构测试资料。
 
 ## 复现路径
 
