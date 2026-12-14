@@ -88,3 +88,5 @@ RC1 · 2026-12-14，backend 下 python -m pytest -q 64 通过，frontend 下 npm
 RC2 · python -m seeds.benchmark，2400 篇脚本、100 条发布，10 次 SQLite 服务计时列表中位 13.8 ms、看板中位 19.5 ms。非真实并发、网络或首屏指标。模拟 mysqldump 测试失败退出、GPG 加解密、校验与 30 天清理。版本管理单测使用替身。
 
 RC3 · python -m pytest -q 67 通过，npm run build 通过。Chromium 1440 和 390 宽度执行 node frontend/tests/account.mjs，独立账号单 IP 演练发布 1 条，播放各节点 100、300、700 与输入一致，全程未调用 Mock。不代表微信真机或甲方数据验收。
+
+V1.1 · tests/test_growth.py 验证跨计划 30.12 元、4 表单的账号日成本 7.53 元，检查非法金额、冲突及回滚。前端构建通过。

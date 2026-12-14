@@ -1,3 +1,4 @@
+export let growthEnabled = false
 export let isMock = false
 export let environmentName = ''
 let base = ''
@@ -7,6 +8,7 @@ export async function loadRuntime() {
   if (!response.ok) throw new Error('Runtime unavailable')
   const runtime = await response.json()
   if (!['mock', 'account'].includes(runtime.mode)) throw new Error('Unknown workspace')
+  growthEnabled = runtime.growth === true
   isMock = runtime.mode === 'mock'
   base = isMock ? '/api/v1/mock/workspace' : '/api/v1/workspace'
   environmentName = isMock ? '测试环境' : runtime.environment === 'production' ? '正式环境'
@@ -24,7 +26,7 @@ export interface Account {
 }
 
 export interface Session {
-  user: Omit<Account, 'role'> & { roles: Partial<Record<Role, string>> }
+  user: Omit<Account, 'role'> & { roles: Partial<Record<Role | "advertiser" | "lead_staff", string>> }
   csrf_token: string
 }
 

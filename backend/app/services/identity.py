@@ -4,7 +4,7 @@ from app.persistence import tables as db
 from app.services.common import Actor, DomainError
 
 
-def load_identity(connection, user_id, namespace):
+def load_identity(connection, user_id, namespace, *, growth=False):
     account = connection.execute(select(db.user.c.id, db.user.c.username, db.user.c.display_name).where(
         db.user.c.id == user_id, db.user.c.seed_namespace == namespace, db.user.c.enabled,
     )).mappings().one_or_none()
@@ -17,7 +17,10 @@ def load_identity(connection, user_id, namespace):
         db.user_role.c.user_id == user_id, db.user_role.c.seed_namespace == namespace,
         db.role.c.seed_namespace == namespace,
     )).all())
-    if namespace is None and not role_names.keys() & {"operator", "author", "owner"}:
+    allowed = {"operator", "author", "owner"}
+    if growth:
+        allowed.update({"advertiser", "lead_staff"})
+    if namespace is None and not role_names.keys() & allowed:
         raise DomainError(403, "WORKSPACE_FORBIDDEN", "当前角色无工作台权限。")
     ips = frozenset(connection.scalars(select(db.ip_grant.c.ip_id).where(
         db.ip_grant.c.user_id == user_id, db.ip_grant.c.seed_namespace == namespace,

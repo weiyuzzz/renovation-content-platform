@@ -198,3 +198,5 @@ GET /api/v1/runtime 仅返回 mode（mock 或 account）和 environment。账号
 IP、脚本、合规、排期、发布、看板、素材、用户、对标、选题和审计沿用工作台相对路径。独立模式对标导入仅接受 manual。GET /migration/feishu/sample 下载空模板。POST /migration/feishu/preflight 接受 draft-v1、source_table 与 records，返回逐行校验和 preview_hash。POST /migration/feishu/apply 提交同一批次和 preview_hash，重新校验。冲突行或未知 IP 导致整批拒绝，内容或 IP 映射变化须重新预检。详见 [演练指南](ACCOUNT-REHEARSAL.md)。
 
 RC1 · 登记发布接受可选布尔 advertise，默认 false。详情 video.ad_request_id 表示是否创建投放占位。
+
+二期 · /growth/campaigns GET 查询 start/end 闭区间、POST 创建计划。GET /growth/template 提供 Excel 模板，POST /growth/spend 上传原始 xlsx，写操作携带 CSRF。

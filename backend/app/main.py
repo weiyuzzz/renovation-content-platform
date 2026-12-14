@@ -35,7 +35,7 @@ def create_app(settings: Settings | None = None, *, preview_database: URL | None
             if engine is not None:
                 engine.dispose()
 
-    api = FastAPI(title="家装多IP内容投放管理平台", version="1.0.0-rc.3", lifespan=lifespan)
+    api = FastAPI(title="家装多IP内容投放管理平台", version="2.0.0-alpha.1", lifespan=lifespan)
     @api.middleware("http")
     async def private_workspace(request: Request, call_next):
         response = await call_next(request)
@@ -52,12 +52,16 @@ def create_app(settings: Settings | None = None, *, preview_database: URL | None
     from app.api import access, benchmark, content, material, multipart, profiles, settings as settings_api, users
 
     is_mock = mock_data_allowed(config)
+    api.state.growth = not is_mock and config.environment in ("development", "testing")
+    if api.state.growth:
+        from app.api import growth
+        api.include_router(growth.router, prefix=access.PATH)
     api.state.is_mock = is_mock
     api.state.mode = "mock" if is_mock else "account"
 
     @api.get("/api/v1/runtime")
     def runtime():
-        return JSONResponse({"mode": api.state.mode, "environment": config.environment},
+        return JSONResponse({"mode": api.state.mode, "environment": config.environment, "growth": api.state.growth},
                             headers={"Cache-Control": "no-store"})
 
     @api.exception_handler(DomainError)

@@ -1,5 +1,5 @@
 from sqlalchemy import (
-    JSON, BigInteger, Boolean, CheckConstraint, Column, DateTime, ForeignKey,
+    JSON, BigInteger, Boolean, CheckConstraint, Column, Date, DateTime, ForeignKey,
     Integer, Numeric, String, Table, Text, UniqueConstraint, func, true,
 )
 
@@ -180,4 +180,16 @@ audit = scoped_table(
 ad_request = scoped_table(
     "advertising_request", parent("video_id", "published_video"),
     parent("requested_by", "user_account"), UniqueConstraint("video_id"),
+)
+
+campaign = scoped_table(
+    "ad_campaign", parent("video_id", "published_video"), field("name", 120), field("platform", 20),
+    field("area", 100), Column("budget", Numeric(14, 2), nullable=False),
+    Column("starts", Date, nullable=False), Column("ends", Date, nullable=False), UniqueConstraint("name"),
+)
+spend = scoped_table(
+    "campaign_spend", parent("campaign_id", "ad_campaign"), Column("day", Date, nullable=False, index=True),
+    Column("cost", Numeric(14, 2), nullable=False), Column("impressions", Integer, nullable=False),
+    Column("clicks", Integer, nullable=False), Column("forms", Integer, nullable=False),
+    UniqueConstraint("campaign_id", "day"),
 )

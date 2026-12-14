@@ -68,7 +68,11 @@ def workspace_session(request, connection, *, write=False):
         raise DomainError(401, "SESSION_REQUIRED", "请重新登录。")
     if write and not compare_digest(row["csrf_token"].encode(), request.headers.get("X-CSRF-Token", "").encode()):
         raise DomainError(403, "CSRF_REQUIRED", "请求校验失败，请刷新后重试。")
-    actor, user = load_identity(connection, row["user_id"], None)
+    actor, user = load_identity(connection, row["user_id"], None, growth=request.app.state.growth)
+    if not actor.roles.intersection({"operator", "author", "owner"}) and not request.url.path.startswith(
+        (PATH + "/growth/", PATH + "/auth/")
+    ):
+        raise DomainError(403, "LIMITED_ROLE", "该账号只能访问已授权的二期模块。")
     return actor, user, row
 
 
@@ -96,7 +100,7 @@ def login(body: Login, request: Request, response: Response):
         valid = verify_password(body.password.get_secret_value(), account["password_hash"] if account else None)
         if account and account["enabled"] and not blocked:
             if valid:
-                actor, user = load_identity(connection, account["id"], None)
+                actor, user = load_identity(connection, account["id"], None, growth=request.app.state.growth)
                 connection.execute(update(db.user).where(db.user.c.id == actor.id).values(
                     failed_attempts=0, blocked_until=None))
                 token, csrf = token_urlsafe(32), token_urlsafe(32)
