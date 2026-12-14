@@ -13,6 +13,7 @@ class PublicationEntry(BaseModel):
     external_video_id: str = Field(min_length=1, max_length=191)
     url: PlatformUrl
     published_at: AwareDatetime
+    advertise: bool = Field(default=False, strict=True)
 
 
 class PlaybackEntry(BaseModel):

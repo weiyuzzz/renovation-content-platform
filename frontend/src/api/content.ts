@@ -95,7 +95,7 @@ export interface PlaybackValues {
 export interface Publication {
   plan: Omit<ScheduleItem, 'revision'> & { ip_name: string }
   accounts: { id: string; handle: string }[]
-  video: { id: string; published_at: string; url: string; external_video_id: string | null; source: string; handle: string } | null
+  video: { id: string; ad_request_id: string | null; published_at: string; url: string; external_video_id: string | null; source: string; handle: string } | null
   metrics: { milestone: Milestone; snapshot: (PlaybackValues & { source: string }) | null }[]
 }
 

@@ -217,7 +217,7 @@ onUnmounted(() => currentUpload?.abort())
 <template>
   <section class="content-area asset-library" aria-labelledby="materials-title">
     <header class="directory-heading">
-      <div><h1 id="materials-title">素材库</h1><p class="page-description">按 IP 管理视频、图片和封面，供脚本工坊引用。</p></div>
+      <div><h1 id="materials-title">素材库</h1><p class="page-description">按 IP 管理视频、图片和封面，按引用脚本数从高到低排列。</p></div>
       <button v-if="mayUpload" type="button" class="button primary" :disabled="loading || busy || !records.ips.length"
               :aria-expanded="uploadOpen" @click="openUpload">上传素材</button>
     </header>

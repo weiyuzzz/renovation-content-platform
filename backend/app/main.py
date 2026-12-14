@@ -35,7 +35,15 @@ def create_app(settings: Settings | None = None, *, preview_database: URL | None
             if engine is not None:
                 engine.dispose()
 
-    api = FastAPI(title="家装多IP内容投放管理平台", version="0.1.0", lifespan=lifespan)
+    api = FastAPI(title="家装多IP内容投放管理平台", version="1.0.0-rc.3", lifespan=lifespan)
+    @api.middleware("http")
+    async def private_workspace(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path.startswith("/api/v1/"):
+            response.headers["Cache-Control"] = "private, no-store"
+            response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
     api.state.settings = config
     api.state.object_store = None
     api.state.check_database = config.check_database

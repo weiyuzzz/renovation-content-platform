@@ -118,28 +118,29 @@ def list_materials(connection, actor, ip_ids, ip_id, kind, query, filter_tags, r
     for label in labels(filter_tags):
         filters.append(item.c.id.in_(tag_match.where(db.material_tag.c.label == label)))
     total = connection.scalar(select(func.count()).select_from(item).where(*filters))
-    rows = connection.execute(select(item).where(*filters).order_by(
-        item.c.created_at.desc(), item.c.id,
-    ).offset((page - 1) * page_size).limit(page_size)).mappings().all()
-    row_ids = [row["id"] for row in rows]
-    tags = tags_for(connection, actor, row_ids)
     draft, frozen, version = db.script_material, db.version_material, db.version
     links = union(
         select(draft.c.material_id, draft.c.script_id).where(
-            draft.c.material_id.in_(row_ids), draft.c.seed_namespace == namespace,
+            draft.c.seed_namespace == namespace,
         ),
         select(frozen.c.material_id, version.c.script_id).join(
             version, version.c.id == frozen.c.version_id,
-        ).where(frozen.c.material_id.in_(row_ids), frozen.c.seed_namespace == namespace,
+        ).where(frozen.c.seed_namespace == namespace,
                 version.c.seed_namespace == namespace),
     ).subquery()
-    counts = dict(connection.execute(select(links.c.material_id, func.count()).join(
+    counts = (select(links.c.material_id, func.count().label("uses")).join(
         db.script, db.script.c.id == links.c.script_id,
     ).where(db.script.c.ip_id.in_(ip_ids), db.script.c.seed_namespace == namespace)
-        .group_by(links.c.material_id)).all())
+        .group_by(links.c.material_id).subquery())
+    uses = func.coalesce(counts.c.uses, 0)
+    rows = connection.execute(select(item, uses.label("uses")).outerjoin(
+        counts, counts.c.material_id == item.c.id,
+    ).where(*filters).order_by(uses.desc(), item.c.created_at.desc(), item.c.id)
+        .offset((page - 1) * page_size).limit(page_size)).mappings().all()
+    tags = tags_for(connection, actor, [row["id"] for row in rows])
     return {
         "total": total,
-        "items": [{**describe(row), "tags": tags[row["id"]], "references": counts.get(row["id"], 0)}
+        "items": [{**describe(row), "tags": tags[row["id"]], "references": row["uses"]}
                   for row in rows],
     }
 

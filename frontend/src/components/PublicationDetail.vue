@@ -14,7 +14,7 @@ const notice = ref('')
 const dayNames = { 1: '首日', 3: '三日', 7: '七日' } as const
 const numberFields = { views: '播放量', likes: '点赞数', comments: '评论数' } as const
 const sourceNames: Record<string, string> = { manual: '人工录入', mock: 'Mock 数据', seed: '种子数据', import: '历史导入' }
-const registration = ref({ platform_account_id: '', external_video_id: '', url: '', published_at: '' })
+const registration = ref({ advertise: false, platform_account_id: '', external_video_id: '', url: '', published_at: '' })
 const editing = ref<Milestone | null>(null)
 const observationDate = ref('')
 const playback = ref({ observed_at: '', views: '', likes: '', comments: '', completion_rate: '' })
@@ -144,6 +144,7 @@ onMounted(load)
         <h2 id="registration-title">{{ data.video ? '发布记录' : '登记发布' }}</h2>
         <dl v-if="data.video" class="publication-facts">
           <div><dt>抖音账号</dt><dd>{{ data.video.handle }}</dd></div>
+          <div><dt>投放意向</dt><dd>{{ data.video.ad_request_id ? "已创建投放计划占位" : "未勾选" }}</dd></div>
           <div><dt>抖音视频 ID</dt><dd>{{ data.video.external_video_id ?? '未关联' }}</dd></div>
           <div><dt>实际发布时间（北京）</dt><dd>{{ displayTime(data.video.published_at) }}</dd></div>
           <div><dt>来源</dt><dd>{{ sourceNames[data.video.source] ?? data.video.source }}</dd></div>
@@ -162,6 +163,8 @@ onMounted(load)
             <label>抖音视频 ID<input v-model="registration.external_video_id" maxlength="191" required></label>
             <label>成片链接<input type="url" v-model="registration.url" maxlength="2048" required></label>
             <label>实际发布时间（北京）<input type="datetime-local" step="1" v-model="registration.published_at" required></label>
+            <label class="publication-wide"><span><input type="checkbox" style="width:auto;vertical-align:middle"
+              v-model="registration.advertise"> 需要投放（创建待填写计划，不会自动扣费）</span></label>
             <div class="publication-wide editor-actions">
               <button type="submit" class="button primary" :disabled="busy">{{ busy ? '正在保存…' : '确认登记发布' }}</button>
             </div>
