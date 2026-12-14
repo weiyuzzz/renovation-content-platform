@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
@@ -89,6 +90,42 @@ try {
   await page.getByText('1 / 1',{exact:true}).waitFor()
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   console.log('PASS: pending plan to CRM, signed deal, attribution at mobile width')
+  await page.getByRole('button', {name:'跟进历史'}).click()
+  await page.getByText(/小王 · 签约/).waitFor()
+  await page.getByLabel('手机号精确查找').fill('13900000001')
+  const search = page.waitForResponse(r => r.url().includes('/leads/search'))
+  await page.getByRole('button', {name:'查找客资'}).click()
+  assert.equal((await search).status(), 200)
+  await page.getByRole('button', {name:'编辑计划'}).click()
+  await page.getByLabel('台账状态').selectOption('paused')
+  await page.getByRole('button', {name:'保存调整'}).click()
+  await page.getByText(/秋日演练 · 抖音本地推 · 杭州 · 暂停/).waitFor()
+  const workbook = execFileSync('python', ['-c', `
+from io import BytesIO
+import sys
+from openpyxl import Workbook
+book = Workbook()
+book.active.append(["日期", "计划名", "消耗", "曝光", "点击", "表单数"])
+book.active.append(["2025-09-01", "秋日演练", 30.12, 100, 10, 4])
+out = BytesIO()
+book.save(out)
+sys.stdout.buffer.write(out.getvalue())
+`])
+  await page.getByLabel(/每日消耗/).setInputFiles({
+    name:'daily.xlsx', mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer:workbook,
+  })
+  await page.getByRole('button',{name:'预检消耗'}).click()
+  await page.getByText(/可导入 1 行.*7.53/).waitFor()
+  await page.getByRole('button',{name:'确认导入消耗'}).click()
+  await page.getByRole('button',{name:'查看批次明细'}).click()
+  await page.getByText(/批次 .*第 2 行/).waitFor()
+  await page.getByLabel('归因维度').selectOption('campaign')
+  await page.getByText(/有效线索成本 ¥30.12/).waitFor()
+  assert.equal(await page.getByText(/真实获客成本/).count(), 0)
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await page.setViewportSize({width:1440,height:900})
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  console.log('PASS: history, masked lookup, ledger update, spend preview, batch detail and campaign cost')
   await page.goto(base + '/settings/users')
   await page.getByRole('button', {name: '新建账号'}).click()
   await page.getByLabel('初始密码').waitFor()

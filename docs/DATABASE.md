@@ -118,3 +118,15 @@ RC1 · advertising_request 以 video_id 唯一关联成片，requested_by 指向
 二期 · ad_campaign 计划名唯一，按 video_id 关联成片。campaign_spend 按计划和日唯一。金额用定点小数。
 
 二期 · sales_lead 使用带密钥的手机号摘要唯一去重，客户信息加密，阶段和签约日期支持统计。lead_touch 按 lead_id 和 sequence 唯一，保存接触日期、来源、成片与可选计划。
+
+## 20261215_growth_ledger（V2 独立库）
+
+上接 20261215_leads。以下关联均复用内部 ID，时间为 UTC。升级前保留独立备份，禁止对 V1 库运行。降级会丢失批次、负责人和跟进历史等新增信息。
+
+| 结构 | 约束与迁移行为 |
+|---|---|
+| ad_campaign | revision 从 1 起，status 默认 active。可编辑 area、budget、starts、ends、status。名称仍唯一。 |
+| spend_batch | 每个成功批次保存 actor_id、file_hash（SHA-256）、created_at。无原始文件、文件名或单元格副本。 |
+| campaign_spend | batch_id 外键、row_no 为 Excel 行号，组合唯一。升级前两列均为空。保留计划与日期唯一约束。 |
+| sales_lead | assignee_id 可空，关联 user_account，新增负责人、创建时间与 ID 联合索引。signed_revision 为签约可参与归因的最大触点序号，旧签约取升级时 revision。 |
+| lead_follow | lead_id、revision 组合唯一，actor_id 为登录账号，details 用同库 Fernet 加密保存本次跟进快照。仅追加，旧客资不虚构历史。 |

@@ -202,3 +202,21 @@ RC1 · 登记发布接受可选布尔 advertise，默认 false。详情 video.ad
 二期 · /growth/campaigns GET 查询 start/end 闭区间、POST 创建计划。GET /growth/template 提供 Excel 模板，POST /growth/spend 上传原始 xlsx，写操作携带 CSRF。
 
 二期 · /growth/leads GET 按 stage 和 page 列出，POST 登记来源，PUT /growth/leads/{id} 按 revision 更新跟进，POST /growth/leads/{id}/phone 授权查看号码。GET /growth/attribution 按 start、end、model=first 或 last 汇总。
+
+## V2 演练 G03–G06
+
+仅独立账号 development/testing。相对前缀 `/api/v1/workspace/growth`，所有非 GET 需会话和 X-CSRF-Token。日期闭区间最多 366 天。列表翻页从 1 起，每页 20 条，以 more 判断是否有下一页。金额为十进制字符串，成本分母零返回 null。
+
+| 方法与路径 | 请求与响应 |
+|---|---|
+| GET /campaigns | start、end。成片目录增加 ip_id、ip_name、script_id、version_id、version_no。投放台账返回 can_edit、revision、status。纯客资角色只取可选来源。 |
+| PUT /campaigns/{id} | area、budget、starts、ends、status（active/paused/ended）、expected_revision。返回新 revision，旧版本或日期排除历史消耗返回 409。 |
+| POST /spend/preflight | 原始 xlsx，返回 preview_hash、ready、可用行 total、errors 数组（row、message），不写库。工作簿结构错误 422，超过 1 MB 返回 413。 |
+| POST /spend | 同一文件，页面传 X-Preview-Hash 校验操作者、文件和计划版本，变化返回 409。兼容旧客户端直接上传，始终重验权限及所有行。冲突 409，数据错误 422，成功返回 created、batch_id。 |
+| GET /spend | start、end，可选 campaign_id、batch_id、page。默认明细含计划、日期、指标及原行号；batches=true 按当前范围分批返回批次、时间、行数、计划数、消耗、表单与加权成本。旧记录归入无批次组。 |
+| GET /leads、POST /leads/search | stage、valid 组合筛选。GET 支持 page，POST 用 JSON 的 phone 精确查找，不进 URL。结果仍脱敏。操盘手可见 staff 分配候选。 |
+| PUT /leads/{id}/assignment | 仅操盘手，传 revision、assignee_id（null 取消），检查启用、客资角色和全部来源 IP，冲突 409。 |
+| GET /leads/{id}/history | page，返回加密快照的授权展示字段，按修订倒序。查找、历史、跟进、号码查看遵循同一范围。 |
+| GET /attribution | start、end、model=first/last，dimension=video（默认）/ip/account/campaign。每行以对应维度的 *_id 标识，无计划时 campaign_id 为 null。仅老板响应含 acquisition_cost。 |
+
+投放读写和负责人范围见 [决策记录](DECISIONS.md)。导入审计 spend.import 关联 spend_batch；campaign.edit、lead.assign、lead.follow 和 lead.phone_view 可查元数据，不暴露 Excel 原文、手机号或跟进快照。

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { managedRoleNames, userDirectory, type AccessState, type ManagedUser, type UserDirectory } from '../api/users'
-import { isMock, ApiError, errorMessage, type Session } from '../api/workspace'
+import { growthEnabled, isMock, ApiError, errorMessage, type Session } from '../api/workspace'
 
 const props = defineProps<{ session: Session }>()
 const emit = defineEmits<{ sessionExpired: [] }>()
@@ -139,14 +139,14 @@ onMounted(() => { if (isOperator.value) void load() })
         </div>
         <fieldset class="account-options">
           <legend>账号角色</legend>
-          <p>操盘手可管理全部 IP，老板拥有全量只读权限，编导受下方 IP 授权限制。投放、客资角色在 P0 仅登记。</p>
+          <p>操盘手可管理全部 IP，老板拥有全量只读权限，编导受下方 IP 授权限制。{{ growthEnabled ? '投放、客资按授权 IP 演练，客资人员仅见本人负责的记录。' : '投放、客资角色在 P0 仅登记。' }}</p>
           <div>
             <label v-for="role in data.roles" :key="role.code"><input v-model="form.roles" type="checkbox" :value="role.code">{{ role.name }}</label>
           </div>
         </fieldset>
         <fieldset class="account-options">
           <legend>授权 IP</legend>
-          <p>选择编导可访问的 IP。更改账号状态、角色或 IP 会结束该账号的当前会话。</p>
+          <p>选择可访问的 IP。更改账号状态、角色或 IP 会结束该账号的当前会话。</p>
           <div>
             <label v-for="ip in data.ips" :key="ip.id"><input v-model="form.ip_ids" type="checkbox" :value="ip.id">{{ ip.canonical_name }}</label>
           </div>

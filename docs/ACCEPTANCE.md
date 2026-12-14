@@ -94,3 +94,13 @@ V1.1 · tests/test_growth.py 验证跨计划 30.12 元、4 表单的账号日成
 V1.2 · tests/test_growth.py 使用两个成片验证首末触、手机号去重、签约、跨角色、脱敏及审计。frontend/tests/account.mjs 以手机视口验证从投放占位到签约及归因。
 
 二期容量 · backend 下 python -m pytest -qs tests/volume_rehearsal.py，10 个计划 × 31 天共 310 条，合计 17053.10 元、1705 张表单，重复导入返回 409。10 万合成客资，SQLite TestClient 五次请求中位耗时，阶段筛选首屏 27.2 ms，第 2400 页 162.2 ms，末触归因 552.4 ms。仅代表本地样本，不含真实并发、网络和页面渲染。
+
+## 2026-12-14 · V1 基线复验与 V2 G03–G06
+
+环境为 Linux、Python 3.12、Node 24、系统 Chromium、独立临时 SQLite 和合成数据。没有使用真实客户资料或外部平台。
+
+- main 72c11e9 独立工作树下 python -m pytest -q 67 项通过；npm ci --offline、npm run build、HTTP smoke 与 node frontend/tests/account.mjs 通过。二期接手时 e6a3892 的后端 70 项通过。
+- 本批 backend 下 python -m pytest -q 76 项通过，含测试文件 test_growth.py 的 9 项。覆盖预检无写入、行号和公式、重复及并发导入、计划修订和缩期保护、分配撤回、脱敏搜索、历史加密、四维归因、签约后倒填以及已有数据降级再升级。
+- python -m pytest -qs tests/volume_rehearsal.py 通过。10 个计划 31 天合计 310 行，17053.10 元、1705 张表单。10 万合成客资，TestClient 串行 5 次中位数为列表首页 49.5 ms、阶段筛选 28.1 ms、筛选第 2400 页 164.5 ms、末触归因 426.8 ms。无网络、真机或并发结论。
+- frontend 下 npm ci、npm run build 通过。根目录 node scripts/smoke.mjs、node frontend/tests/workspace.mjs 和 node frontend/tests/account.mjs 均通过。双模式隔离，独立账号的 390 px 视口演练签约、历史、手机号查找、暂停、预检确认、明细和按计划归因。30.12 元、4 表单、1 有效线索对应 7.53 元和 30.12 元。操盘手页面无真实获客成本。
+- SQLite 备份恢复后校验外键、完整性、8 张表和两类密文解密。Alembic MySQL 离线升级与本批降级 SQL 生成通过。默认及 assets+queue Compose 配置解析通过。本机两个 Compose 脚本在构建 FFmpeg 依赖时因磁盘不足失败，另起 MySQL 服务未就绪。实际 MySQL 迁移和 MinIO 容器恢复以本提交 GitHub Actions 为准。

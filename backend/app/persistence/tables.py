@@ -184,13 +184,18 @@ ad_request = scoped_table(
 
 campaign = scoped_table(
     "ad_campaign", parent("video_id", "published_video"), field("name", 120), field("platform", 20),
+    Column("revision", Integer, nullable=False, server_default="1"),
+    Column("status", String(16), nullable=False, server_default="active"),
     field("area", 100), Column("budget", Numeric(14, 2), nullable=False),
     Column("starts", Date, nullable=False), Column("ends", Date, nullable=False), UniqueConstraint("name"),
 )
+spend_batch = scoped_table("spend_batch", parent("actor_id", "user_account"), field("file_hash", 64))
 spend = scoped_table(
     "campaign_spend", parent("campaign_id", "ad_campaign"), Column("day", Date, nullable=False, index=True),
     Column("cost", Numeric(14, 2), nullable=False), Column("impressions", Integer, nullable=False),
     Column("clicks", Integer, nullable=False), Column("forms", Integer, nullable=False),
+    parent("batch_id", "spend_batch", nullable=True), Column("row_no", Integer),
+    Index("uq_spend_batch_row", "batch_id", "row_no", unique=True),
     UniqueConstraint("campaign_id", "day"),
 )
 
@@ -198,6 +203,7 @@ lead = scoped_table(
     "sales_lead", field("phone_digest", 64), Column("details", Text, nullable=False),
     field("stage", 16), Column("valid", Boolean, nullable=False),
     Column("signed_on", Date, index=True), Column("revision", Integer, nullable=False),
+    parent("assignee_id", "user_account", nullable=True), Column("signed_revision", Integer),
     UniqueConstraint("phone_digest"),
 )
 touch = scoped_table(
@@ -207,3 +213,9 @@ touch = scoped_table(
     UniqueConstraint("lead_id", "sequence"),
 )
 Index("ix_sales_lead_stage_created", lead.c.stage, lead.c.created_at, lead.c.id)
+Index("ix_lead_assignee", lead.c.assignee_id, lead.c.created_at, lead.c.id)
+follow = scoped_table(
+    "lead_follow", parent("actor_id", "user_account"), parent("lead_id", "sales_lead"),
+    Column("revision", Integer, nullable=False), Column("details", Text, nullable=False),
+    UniqueConstraint("lead_id", "revision"),
+)

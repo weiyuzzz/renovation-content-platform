@@ -1,6 +1,6 @@
 """Encrypted customer profiles and append-only touch history for offline rehearsal."""
 from base64 import urlsafe_b64decode
-from datetime import date, timedelta
+from datetime import UTC, date, timedelta
 from decimal import Decimal
 import hmac
 import json
@@ -9,19 +9,27 @@ from uuid import UUID
 
 from cryptography.fernet import Fernet, InvalidToken
 from pydantic import AwareDatetime, Field, model_validator
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select, true
 
 from app.persistence import tables as db
-from app.services.campaigns import Input, require, ratio
+from app.services.campaigns import Input, check_range, require, ratio, video_ids, writable_video
 from app.services.common import add, audit, DomainError
 from app.services.publication import lock_record
 
 Stage = Literal["待联系", "已联系", "量房", "报价", "签约", "流失"]
 
 
-class Contact(Input):
-    name: str = Field(min_length=1, max_length=60)
+class PhoneSearch(Input):
     phone: str = Field(pattern=r"^1[3-9][0-9]{9}$")
+
+
+class Assignment(Input):
+    assignee_id: UUID | None
+    revision: int = Field(ge=1)
+
+
+class Contact(PhoneSearch):
+    name: str = Field(min_length=1, max_length=60)
     estate: str = Field(max_length=120, default="")
     craft: str = Field(max_length=120, default="")
     source: Literal["视频", "直播", "私信", "表单"]
@@ -76,13 +84,65 @@ class Vault:
         return json.loads(self.box.decrypt(token))
 
 
+def visible(actor):
+    if "operator" in actor.roles:
+        return true()
+    # A merged profile must never expose a second IP through the touch history.
+    outside = select(db.touch.c.id).where(
+        db.touch.c.lead_id == db.lead.c.id,
+        db.touch.c.video_id.not_in(video_ids(actor, write=True)),
+    ).exists()
+    return (db.lead.c.assignee_id == actor.id) & ~outside
+
+
+def record(conn, actor, key, *, lock=True):
+    require(actor, "lead_staff")
+    query = select(db.lead).where(db.lead.c.id == key, db.lead.c.seed_namespace == actor.seed_namespace,
+                                  visible(actor))
+    row = conn.execute(query.with_for_update() if lock else query).mappings().one_or_none()
+    if not row:
+        raise DomainError(404, "NOT_FOUND", "未找到可访问的客资。")
+    return row
+
+
+def staff_options(actor):
+    actor.require_operator()
+    return select(db.user.c.id, db.user.c.display_name).select_from(
+        db.user.join(db.user_role).join(db.role)
+    ).where(db.user.c.enabled, db.user.c.seed_namespace == actor.seed_namespace,
+            db.user_role.c.seed_namespace == actor.seed_namespace, db.role.c.seed_namespace == actor.seed_namespace,
+            db.role.c.code == "lead_staff").order_by(db.user.c.display_name, db.user.c.id)
+
+
+def assign(conn, actor, key, body):
+    actor.require_operator()
+    row = record(conn, actor, key)
+    target = str(body.assignee_id) if body.assignee_id else None
+    if target:
+        grants = select(db.ip_grant.c.ip_id).where(db.ip_grant.c.user_id == target,
+                                                   db.ip_grant.c.seed_namespace == actor.seed_namespace)
+        outside = select(db.touch.c.id).select_from(db.touch.join(db.video).join(db.plan)).where(
+            db.touch.c.lead_id == key, db.plan.c.ip_id.not_in(grants),
+        ).limit(1)
+        if not conn.scalar(staff_options(actor).where(db.user.c.id == target)) or conn.scalar(outside):
+            raise DomainError(422, "ASSIGNEE", "请选择已启用且获全部来源 IP 授权的客资账号。")
+    result = conn.execute(db.lead.update().where(
+        db.lead.c.id == key, db.lead.c.revision == body.revision,
+    ).values(assignee_id=target, revision=body.revision + 1))
+    if result.rowcount != 1:
+        raise DomainError(409, "STALE", "客资已更新，请重新加载。")
+    audit(conn, actor, "lead.assign", "sales_lead", key, before={"assignee_id": row["assignee_id"]},
+          after={"assignee_id": target})
+    return {"revision": body.revision + 1}
+
+
 def capture(conn, actor, body, vault):
     require(actor, "lead_staff")
     if (body.video_id is None) == (body.campaign_id is None) or body.day.year < 1000:
         raise DomainError(422, "SOURCE", "请选择一个有效的成片或投放计划，并填写日期。")
     campaign_id = str(body.campaign_id) if body.campaign_id else None
     video_id = lock_record(conn, actor, db.campaign, campaign_id)["video_id"] if campaign_id else str(body.video_id)
-    video = lock_record(conn, actor, db.video, video_id)
+    video = writable_video(conn, actor, video_id)
     if body.day < (video["published_at"] + timedelta(hours=8)).date():
         raise DomainError(422, "SOURCE_DATE", "接触日期不能早于关联成片发布日。")
     digest = vault.digest(body.phone)
@@ -91,11 +151,16 @@ def capture(conn, actor, body, vault):
                        lead.c.seed_namespace == actor.seed_namespace).with_for_update()).mappings().first()
     if row:
         key, revision = row["id"], row["revision"] + 1
+        if "operator" not in actor.roles and not conn.scalar(
+            select(lead.c.id).where(lead.c.id == key, visible(actor)).with_for_update()
+        ):
+            raise DomainError(409, "LEAD_CONFLICT", "请联系操盘手核对来源及分配。")
         conn.execute(lead.update().where(lead.c.id == key).values(revision=revision))
     else:
         details = body.model_dump(include={"name", "phone", "estate", "craft"})
         key = add(conn, lead, actor, phone_digest=digest, details=vault.seal(details),
-                  stage="待联系", valid=False, revision=1)
+                  stage="待联系", valid=False, revision=1,
+                  assignee_id=None if "operator" in actor.roles else actor.id)
         revision = 1
     touch = add(conn, db.touch, actor, lead_id=key, video_id=video_id, campaign_id=campaign_id,
                 day=body.day, source=body.source, sequence=revision)
@@ -105,25 +170,46 @@ def capture(conn, actor, body, vault):
 
 def follow(conn, actor, key, body, vault):
     require(actor, "lead_staff")
-    row = lock_record(conn, actor, db.lead, key)
+    row = record(conn, actor, key)
     if body.revision != row["revision"]:
         raise DomainError(409, "STALE", "客资已更新，请重新加载。")
     first = conn.scalar(select(func.min(db.touch.c.day)).where(db.touch.c.lead_id == key))
-    if body.signed_on and body.signed_on < first:
+    if body.signed_on and (first is None or body.signed_on < first):
         raise DomainError(422, "DATE", "签约日期不能早于首次接触。")
     info = vault.open(row["details"])
     info.update(body.model_dump(mode="json", include={"staff", "next_at", "designer", "amount"}))
-    conn.execute(db.lead.update().where(db.lead.c.id == key).values(
+    cutoff = (row["signed_revision"] or body.revision) if body.signed_on else None
+    changed = conn.execute(db.lead.update().where(db.lead.c.id == key, db.lead.c.revision == body.revision).values(
+        signed_revision=cutoff,
         details=vault.seal(info), stage=body.stage, valid=body.valid, signed_on=body.signed_on,
         revision=body.revision + 1))
+    if changed.rowcount != 1:
+        raise DomainError(409, "STALE", "客资已更新，请重新加载。")
+    add(conn, db.follow, actor, actor_id=actor.id, lead_id=key, revision=body.revision + 1,
+        details=vault.seal(body.model_dump(mode="json", exclude={"revision"})))
     audit(conn, actor, "lead.follow", "sales_lead", key, before={"stage": row["stage"]}, after={"stage": body.stage})
     return {"revision": body.revision + 1}
 
 
-def listing(conn, actor, vault, stage, page):
+def history(conn, actor, vault, key, page):
+    record(conn, actor, key, lock=False)
+    f = db.follow
+    rows = conn.execute(select(f).where(
+        f.c.seed_namespace == actor.seed_namespace, f.c.lead_id == key,
+    ).order_by(f.c.revision.desc()).offset((page - 1) * 20).limit(21)).mappings().all()
+    return dict(items=[dict(vault.open(row["details"]), revision=row["revision"],
+                            created_at=row["created_at"].replace(tzinfo=UTC)) for row in rows[:20]],
+                more=len(rows) > 20)
+
+
+def listing(conn, actor, vault, stage, page, phone=None, valid=None):
     require(actor, "lead_staff")
     table, touch = db.lead, db.touch
-    query = select(table).where(table.c.seed_namespace == actor.seed_namespace)
+    query = select(table).where(table.c.seed_namespace == actor.seed_namespace, visible(actor))
+    if phone:
+        query = query.where(table.c.phone_digest == vault.digest(phone))
+    if valid is not None:
+        query = query.where(table.c.valid == valid)
     if stage:
         query = query.where(table.c.stage == stage)
     rows = conn.execute(query.order_by(table.c.created_at.desc(), table.c.id)
@@ -138,49 +224,66 @@ def listing(conn, actor, vault, stage, page):
         data = vault.open(row["details"])
         data["phone"] = data["phone"][:3] + "****" + data["phone"][-4:]
         items.append(dict(data, id=row["id"], revision=row["revision"], stage=row["stage"], valid=row["valid"],
-                          signed_on=row["signed_on"], touches=grouped[row["id"]]))
-    return dict(items=items, more=len(rows) > 20)
+                          assignee_id=row["assignee_id"], signed_on=row["signed_on"], touches=grouped[row["id"]]))
+    options = [dict(r) for r in conn.execute(staff_options(actor)).mappings()] if "operator" in actor.roles else []
+    return dict(items=items, more=len(rows) > 20, staff=options)
 
 
-def attribution(conn, actor, start, end, model):
+Dimension = Literal["video", "ip", "account", "campaign"]
+
+
+def attribution(conn, actor, start, end, model, dimension="video"):
     require(actor, "owner")
-    if start > end or (end - start).days > 365:
-        raise DomainError(422, "PERIOD", "请选择 1 至 366 天。")
+    check_range(start, end)
     lead, touch, spend, campaign = db.lead, db.touch, db.spend, db.campaign
     # Choose the first/last known source as of the period end, before filtering by cohort.
     order = (touch.c.day, touch.c.sequence)
     if model == "last":
         order = tuple(c.desc() for c in order)
-    ranked = select(touch.c.lead_id, touch.c.video_id, touch.c.day,
+    ranked = select(touch.c.lead_id, touch.c.video_id, touch.c.campaign_id, touch.c.day,
                     func.row_number().over(partition_by=touch.c.lead_id, order_by=order).label("pos")).join(
         lead, lead.c.id == touch.c.lead_id,
     ).where(
         touch.c.seed_namespace == actor.seed_namespace, touch.c.day <= end,
-        lead.c.signed_on.is_(None) | (touch.c.day <= lead.c.signed_on),
+        lead.c.signed_on.is_(None) | ((touch.c.day <= lead.c.signed_on) &
+                                     (touch.c.sequence <= lead.c.signed_revision)),
     ).subquery()
     groups = {}
+    v, p = db.video, db.plan
+    catalog = {key: {"video": key, "account": account, "ip": ip} for key, account, ip in conn.execute(
+        select(v.c.id, v.c.platform_account_id, p.c.ip_id).join(p).where(
+            v.c.seed_namespace == actor.seed_namespace, p.c.seed_namespace == actor.seed_namespace,
+        )
+    )}
 
-    def stats(video):
-        return groups.setdefault(video, dict(video_id=video, count=0, valid=0, deals=0, cost=Decimal("0.00")))
+    def stats(video, plan):
+        key = plan if dimension == "campaign" else catalog[video][dimension]
+        if key not in groups:
+            groups[key] = {dimension + "_id": key, "count": 0, "valid": 0, "deals": 0, "cost": Decimal("0.00")}
+        return groups[key]
 
-    for video, day, valid, signed in conn.execute(select(
-        ranked.c.video_id, ranked.c.day, lead.c.valid, lead.c.signed_on,
+    in_period = ranked.c.day >= start
+    signed = lead.c.signed_on.between(start, end)
+    # Aggregate only after ranking. A contact linked to several plans counts once.
+    aggregates = select(
+        ranked.c.video_id, ranked.c.campaign_id,
+        func.sum(case((in_period, 1), else_=0)),
+        func.sum(case((in_period & lead.c.valid, 1), else_=0)),
+        func.sum(case((signed, 1), else_=0)),
     ).join(lead, lead.c.id == ranked.c.lead_id).where(
-        ranked.c.pos == 1, lead.c.seed_namespace == actor.seed_namespace,
-        (ranked.c.day >= start) | lead.c.signed_on.between(start, end),
-    )):
-        group = stats(video)
-        if day >= start:
-            group["count"] += 1
-            group["valid"] += int(valid)
-        if signed and start <= signed <= end:
-            group["deals"] += 1
-    for video, cost in conn.execute(select(campaign.c.video_id, func.sum(spend.c.cost)).join(spend).where(
+        ranked.c.pos == 1, lead.c.seed_namespace == actor.seed_namespace, in_period | signed,
+    ).group_by(ranked.c.video_id, ranked.c.campaign_id)
+    for video, plan, count, valid, deals in conn.execute(aggregates):
+        group = stats(video, plan)
+        group["count"] += int(count)
+        group["valid"] += int(valid)
+        group["deals"] += int(deals)
+    for video, plan, cost in conn.execute(select(campaign.c.video_id, campaign.c.id, spend.c.cost).join(spend).where(
         spend.c.day.between(start, end), spend.c.seed_namespace == actor.seed_namespace,
         campaign.c.seed_namespace == actor.seed_namespace,
-    ).group_by(campaign.c.video_id)):
-        stats(video)["cost"] = cost
-    items = [g for g in groups.values() if g["count"] or g["deals"] or g["cost"]]
+    )):
+        stats(video, plan)["cost"] += cost
+    items = list(groups.values())
     total = {k: sum((g[k] for g in items), Decimal("0.00") if k == "cost" else 0)
              for k in ("cost", "count", "valid", "deals")}
     for group in [*items, total]:
@@ -193,7 +296,7 @@ def attribution(conn, actor, start, end, model):
 
 def phone(conn, actor, key, vault):
     require(actor, "lead_staff")
-    row = lock_record(conn, actor, db.lead, key)
+    row = record(conn, actor, key)
     value = vault.open(row["details"])["phone"]
     audit(conn, actor, "lead.phone_view", "sales_lead", key)
     return {"phone": value}

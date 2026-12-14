@@ -1,44 +1,37 @@
-import re
 from collections import defaultdict
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
-from io import BytesIO
 from typing import Literal
 from uuid import UUID
-from zipfile import ZipFile
 
-from openpyxl import Workbook, load_workbook
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import select, true
 
 from app.persistence import tables as db
 from app.services.common import add, audit, DomainError
 from app.services.publication import lock_record
-
-COLUMNS = ("日期", "计划名", "消耗", "曝光", "点击", "表单数")
 
 
 class Input(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
-class Campaign(Input):
-    name: str = Field(min_length=1, max_length=120, pattern=r"^[^=+@\-\s]")
-    video_id: UUID
+class Terms(Input):
     area: str = Field(min_length=1, max_length=100)
-    platform: Literal["抖音本地推", "千川"]
     budget: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
     starts: date
     ends: date
 
 
-class Entry(Input):
-    day: date
-    name: str = Field(min_length=1, max_length=120)
-    cost: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
-    impressions: int = Field(ge=0, le=2147483647)
-    clicks: int = Field(ge=0, le=2147483647)
-    forms: int = Field(ge=0, le=2147483647)
+class Campaign(Terms):
+    name: str = Field(min_length=1, max_length=120, pattern=r"^[^=+@\-\s]")
+    video_id: UUID
+    platform: Literal["抖音本地推", "千川"]
+
+
+class Edit(Terms):
+    status: Literal["active", "paused", "ended"]
+    expected_revision: int = Field(ge=1)
 
 
 def require(actor, *roles):
@@ -46,81 +39,69 @@ def require(actor, *roles):
         raise DomainError(403, "GROWTH_FORBIDDEN", "没有此操作权限。")
 
 
+def ip_scope(actor, *, write=False):
+    if "operator" in actor.roles or (not write and "owner" in actor.roles):
+        return true()
+    return db.plan.c.ip_id.in_(actor.ip_ids)
+
+
+def video_ids(actor, *, write=False):
+    v, p = db.video, db.plan
+    return select(v.c.id).join(p).where(
+        v.c.seed_namespace == actor.seed_namespace, p.c.seed_namespace == actor.seed_namespace,
+        ip_scope(actor, write=write),
+    )
+
+
+def writable_video(conn, actor, key):
+    if not conn.scalar(video_ids(actor, write=True).where(db.video.c.id == key)):
+        raise DomainError(404, "NOT_FOUND", "找不到可用的成片。")
+    return lock_record(conn, actor, db.video, key)
+
+
+def validate_period(body, video):
+    published = (video["published_at"] + timedelta(hours=8)).date()
+    if body.starts > body.ends or body.starts.year < 1000 or body.starts < published:
+        raise DomainError(422, "PERIOD", "请检查计划起止日期，开始日期不能早于成片发布日。")
+
+
 def create(conn, actor, body):
     require(actor, "advertiser")
-    video = lock_record(conn, actor, db.video, str(body.video_id))
-    if body.starts > body.ends or body.starts.year < 1000 or body.starts < (video["published_at"] + timedelta(hours=8)).date():
-        raise DomainError(422, "PERIOD", "请检查计划起止日期。")
+    video = writable_video(conn, actor, str(body.video_id))
+    validate_period(body, video)
     key = add(conn, db.campaign, actor, video_id=video["id"], **body.model_dump(exclude={"video_id"}))
     audit(conn, actor, "campaign.create", "ad_campaign", key, after={"video_id": video["id"]})
     return {"id": key}
 
 
-def template():
-    book = Workbook()
-    book.active.append(COLUMNS)
-    stream = BytesIO()
-    book.save(stream)
-    return stream.getvalue()
-
-
-def read_sheet(raw):
-    try:
-        with ZipFile(BytesIO(raw)) as archive:
-            if len(archive.infolist()) > 100 or sum(i.file_size for i in archive.infolist()) > 8_000_000:
-                raise ValueError()
-        book = load_workbook(BytesIO(raw), read_only=True, keep_links=False)
-        try:
-            if len(book.sheetnames) != 1 or len(book.worksheets) != 1:
-                raise ValueError()
-            sheet = book.worksheets[0]
-            sheet.reset_dimensions()
-            rows = sheet.iter_rows(values_only=True)
-            if next(rows) != COLUMNS:
-                raise ValueError()
-            entries = []
-            for index, row in enumerate(rows, 2):
-                if index > 2001 or len(row) != 6 or not isinstance(row[0], (str, date)):
-                    raise ValueError()
-                if (not isinstance(row[0], date) and not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", row[0])):
-                    raise ValueError()
-                if any(isinstance(value, bool) for value in row):
-                    raise ValueError()
-                values = dict(zip(Entry.model_fields, row, strict=True))
-                if isinstance(row[0], datetime):
-                    values["day"] = row[0].date()
-                entries.append(Entry.model_validate(values))
-            if not entries:
-                raise ValueError()
-            return entries
-        finally:
-            book.close()
-    except Exception as error:
-        raise DomainError(422, "INVALID_XLSX", "请使用单页模板，日期填 YYYY-MM-DD，最多 2000 行，不含公式。") from error
-
-
-def import_entries(conn, actor, entries):
+def edit(conn, actor, key, body):
     require(actor, "advertiser")
-    t = db.campaign
-    names = {entry.name for entry in entries}
-    plans = {p.name: p for p in conn.execute(select(t).where(
-        t.c.name.in_(names), t.c.seed_namespace == actor.seed_namespace,
-    ).order_by(t.c.id).with_for_update())}
-    seen = set()
-    for index, row in enumerate(entries, 2):
-        plan = plans.get(row.name)
-        if not plan or not plan.starts <= row.day <= plan.ends or row.clicks > row.impressions:
-            raise DomainError(422, "INVALID_SPEND", f"第 {index} 行计划、日期或点击数不符。")
-        pair = (plan.id, row.day)
-        if pair in seen:
-            raise DomainError(409, "DUPLICATE_SPEND", f"第 {index} 行计划和日期重复。")
-        seen.add(pair)
-    # Database unique constraint also rejects re-imports and races. The transaction rolls back as a unit.
-    for row in entries:
-        add(conn, db.spend, actor, campaign_id=plans[row.name].id, **row.model_dump(exclude={"name"}))
-    audit(conn, actor, "spend.import", "ad_campaign", plans[entries[0].name].id,
-          after={"rows": len(entries), "plans": len(plans)})
-    return {"created": len(entries)}
+    plan = lock_record(conn, actor, db.campaign, key)
+    validate_period(body, writable_video(conn, actor, plan["video_id"]))
+    spend = db.spend
+    if conn.scalar(select(spend.c.id).where(
+        spend.c.campaign_id == key, ~spend.c.day.between(body.starts, body.ends),
+    ).limit(1).with_for_update()):
+        raise DomainError(409, "SPEND_PERIOD", "计划起止日期必须覆盖已有消耗。")
+    values = body.model_dump(exclude={"expected_revision"})
+    revision = body.expected_revision + 1
+    changed = conn.execute(db.campaign.update().where(
+        db.campaign.c.id == key, db.campaign.c.revision == body.expected_revision,
+    ).values(**values, revision=revision))
+    if changed.rowcount != 1:
+        raise DomainError(409, "STALE", "计划已更新，请重新查询后编辑。")
+
+    def snapshot(row):
+        return {k: str(row[k]) for k in ("starts", "ends", "budget", "status", "revision")}
+
+    audit(conn, actor, "campaign.edit", "ad_campaign", key, before=snapshot(plan),
+          after=snapshot(dict(values, revision=revision)))
+    return {"revision": revision}
+
+
+def check_range(start, end):
+    if start > end or (end - start).days > 365:
+        raise DomainError(422, "PERIOD", "统计周期应为 1 至 366 天。")
 
 
 def ratio(total, count):
@@ -130,16 +111,17 @@ def ratio(total, count):
 def catalog(conn, actor):
     v, p, account, version, intent = db.video, db.plan, db.platform_account, db.version, db.ad_request
     videos = conn.execute(select(
-        v.c.id, v.c.platform_account_id, account.c.handle, version.c.title,
+        v.c.id, v.c.platform_account_id, account.c.handle, version.c.title, p.c.ip_id,
+        db.ip.c.canonical_name.label("ip_name"), version.c.script_id, version.c.version_no, p.c.version_id,
         intent.c.id.label("request_id"), v.c.published_at,
     ).select_from(v.join(p).join(version, version.c.id == p.c.version_id)
-                  .join(account, account.c.id == v.c.platform_account_id).outerjoin(intent)).where(
+                  .join(account, account.c.id == v.c.platform_account_id).join(db.ip, db.ip.c.id == p.c.ip_id).outerjoin(intent)).where(
         v.c.seed_namespace == actor.seed_namespace, p.c.seed_namespace == actor.seed_namespace,
         account.c.seed_namespace == actor.seed_namespace, version.c.seed_namespace == actor.seed_namespace,
-        intent.c.seed_namespace == actor.seed_namespace,
+        intent.c.seed_namespace == actor.seed_namespace, db.ip.c.seed_namespace == actor.seed_namespace, ip_scope(actor),
     ).order_by(v.c.published_at.desc())).mappings().all()
     plans = conn.execute(select(db.campaign).where(
-        db.campaign.c.seed_namespace == actor.seed_namespace,
+        db.campaign.c.seed_namespace == actor.seed_namespace, db.campaign.c.video_id.in_(video_ids(actor)),
     ).order_by(db.campaign.c.name)).mappings().all()
     return [dict(row) for row in videos], [dict(row) for row in plans]
 
@@ -150,8 +132,7 @@ def totals():
 
 def report(conn, actor, start, end):
     require(actor, "owner", "advertiser", "lead_staff")
-    if start > end or (end - start).days > 365:
-        raise DomainError(422, "PERIOD", "统计周期应为 1 至 366 天。")
+    check_range(start, end)
     videos, plans = catalog(conn, actor)
     if not actor.roles.intersection({"operator", "owner", "advertiser"}):
         return {"videos": videos, "plans": [{k: p[k] for k in ("id", "name", "video_id")} for p in plans]}
@@ -160,9 +141,15 @@ def report(conn, actor, start, end):
     accounts = defaultdict(totals)
     total = totals()
     for p in plans:
+        p["can_edit"] = "operator" in actor.roles or (
+            "advertiser" in actor.roles and parents[p["video_id"]]["ip_id"] in actor.ip_ids
+        )
         p.update(totals())
     for row in conn.execute(select(db.spend).where(
         db.spend.c.seed_namespace == actor.seed_namespace, db.spend.c.day.between(start, end),
+        db.spend.c.campaign_id.in_(select(db.campaign.c.id).where(
+            db.campaign.c.video_id.in_(video_ids(actor)), db.campaign.c.seed_namespace == actor.seed_namespace,
+        )),
     )).mappings():
         plan = indexed[row["campaign_id"]]
         account = parents[plan["video_id"]]["platform_account_id"]

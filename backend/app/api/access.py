@@ -42,7 +42,8 @@ def transaction(request, *, exclusive=False):
         raise DomainError(503, "DATABASE_UNAVAILABLE", "工作台数据库尚未连接。")
     try:
         with engine.begin() as connection:
-            if exclusive and connection.dialect.name == "sqlite":
+            growth_write = request.method != "GET" and request.url.path.startswith(PATH + "/growth/")
+            if (exclusive or growth_write) and connection.dialect.name == "sqlite":
                 connection.exec_driver_sql("BEGIN IMMEDIATE")
             # Serialize grant changes, including the last-operator check, against active requests.
             marker = connection.scalar(select(db.role.c.id).where(
