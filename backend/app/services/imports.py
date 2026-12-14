@@ -1,5 +1,7 @@
+from collections import Counter
 from uuid import uuid4
 
+from pydantic import ValidationError
 from sqlalchemy import select
 
 from app.external.competitor import CompetitorDataset
@@ -27,24 +29,85 @@ def import_one(connection, actor, provider, namespace, kind, key, payload, table
     return internal_id, True
 
 
-def import_feishu(connection, actor, records: list[FeishuScript]):
+def feishu_ip(connection, actor, ip_key):
+    if actor.seed_namespace is None:
+        # The normalized import format is portable between isolated databases.
+        profile = connection.execute(select(db.ip.c.id, db.ip.c.canonical_name).where(
+            db.ip.c.canonical_name == ip_key, db.ip.c.seed_namespace.is_(None),
+        )).first()
+        return profile.id if profile and profile.canonical_name == ip_key else None
+    reference = find_ref(connection, actor, "feishu", "fixture-ip", "ip", ip_key)
+    if reference is None:
+        return None
+    return connection.scalar(select(db.ip.c.id).where(
+        db.ip.c.id == reference["internal_id"], db.ip.c.seed_namespace == actor.seed_namespace,
+    ))
+
+
+def script_payload(row, ip_id, actor):
+    payload = row.model_dump(mode="json")
+    if actor.seed_namespace is None:
+        payload["ip_key"] = ip_id
+    return payload
+
+
+def preflight_feishu(connection, actor, records, namespace):
+    actor.require_operator()
+    keys = Counter(row.get("source_key") for row in records
+                   if isinstance(row, dict) and isinstance(row.get("source_key"), str))
+    results, validated = [], []
+    for index, raw in enumerate(records, start=1):
+        result = {"row": index, "source_key": None, "ip_id": None, "status": "ready", "issues": []}
+        results.append(result)
+        try:
+            row = FeishuScript.model_validate(raw)
+        except ValidationError as error:
+            # Keep reports portable without copying source data or cell values.
+            result["status"] = "error"
+            result["issues"] = [
+                {"field": ".".join(map(str, issue["loc"])), "code": issue["type"]}
+                for issue in error.errors(include_input=False)
+            ]
+            continue
+        for field in ("source_key", "ip_key", "title"):
+            value = getattr(row, field)
+            if not value.strip() or (field != "title" and value.strip() != value):
+                result["issues"].append({"field": field, "code": "INVALID_TEXT"})
+        validated.append(row)
+        result["source_key"] = row.source_key
+        ip_id = feishu_ip(connection, actor, row.ip_key)
+        result["ip_id"] = ip_id
+        existing = find_ref(connection, actor, "feishu", namespace, "script", row.source_key)
+        if keys[row.source_key] > 1:
+            result["issues"].append({"field": "source_key", "code": "DUPLICATE_SOURCE_KEY"})
+        if ip_id is None:
+            result["issues"].append({"field": "ip_key", "code": "UNKNOWN_IP_KEY"})
+        if existing and existing["payload_hash"] != payload_hash(script_payload(row, ip_id, actor)):
+            result["issues"].append({"field": "source_key", "code": "IMPORT_CONFLICT"})
+        result["status"] = "error" if result["issues"] else "skipped" if existing else "ready"
+
+    counts = Counter(row["status"] for row in results)
+    by_ip = {}
+    for row in results:
+        if row["ip_id"]:
+            key = row["ip_id"]
+            summary = by_ip.setdefault(key, {"ip_id": key, "ready": 0, "skipped": 0, "error": 0})
+            summary[row["status"]] += 1
+    return {"counts": {state: counts[state] for state in ("ready", "skipped", "error")},
+            "rows": results, "by_ip": list(by_ip.values())}, validated
+
+
+def import_feishu(connection, actor, records: list[FeishuScript], *, namespace="mock-scripts"):
     actor.require_operator()
     reject_duplicate_keys(records)
     created = 0
     for row in records:
-        ip_ref = find_ref(connection, actor, "feishu", "fixture-ip", "ip", row.ip_key)
-        if ip_ref is None:
-            raise DomainError(422, "UNKNOWN_IP_KEY", f"找不到测试 IP 映射：{row.ip_key}")
-
-        ip_id = ip_ref["internal_id"]
-        ip_exists = connection.scalar(select(db.ip.c.id).where(
-            db.ip.c.id == ip_id, db.ip.c.seed_namespace == actor.seed_namespace,
-        ))
-        if ip_exists is None:
-            raise DomainError(422, "UNKNOWN_IP_KEY", "来源映射未指向当前开发数据集。")
+        ip_id = feishu_ip(connection, actor, row.ip_key)
+        if ip_id is None:
+            raise DomainError(422, "UNKNOWN_IP_KEY", f"找不到 IP 映射：{row.ip_key}")
         _, inserted = import_one(
-            connection, actor, "feishu", "mock-scripts", "script", row.source_key,
-            row.model_dump(mode="json"), db.script, {
+            connection, actor, "feishu", namespace, "script", row.source_key,
+            script_payload(row, ip_id, actor), db.script, {
                 "ip_id": ip_id, "created_by": actor.id, "title": row.title,
                 "draft_content": row.content.model_dump(mode="json"),
                 "status": "draft", "revision": 1,
@@ -54,7 +117,8 @@ def import_feishu(connection, actor, records: list[FeishuScript]):
 
     counts = {"created": created, "skipped": len(records) - created}
     if created:
-        audit(connection, actor, "import.feishu", "import_batch", str(uuid4()), after=counts)
+        audit(connection, actor, "import.feishu", "import_batch", str(uuid4()),
+              after={**counts, "namespace": namespace})
     return counts
 
 

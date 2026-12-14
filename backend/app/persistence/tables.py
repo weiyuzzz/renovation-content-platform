@@ -1,6 +1,6 @@
 from sqlalchemy import (
     JSON, BigInteger, Boolean, CheckConstraint, Column, DateTime, ForeignKey,
-    Integer, Numeric, String, Table, Text, UniqueConstraint, func,
+    Integer, Numeric, String, Table, Text, UniqueConstraint, func, true,
 )
 
 from sqlalchemy.dialects import mysql
@@ -32,11 +32,17 @@ role = scoped_table("role", field("code", 40), field("name", 80), UniqueConstrai
 user = scoped_table(
     "user_account", field("username", 80), field("display_name", 100),
     field("password_hash", 255, nullable=True), Column("enabled", Boolean, nullable=False),
+    Column("failed_attempts", Integer, nullable=False, server_default="0"), Column("blocked_until", DateTime),
     UniqueConstraint("username"),
 )
 
 workspace_session = scoped_table(
     "mock_workspace_session", parent("user_id", "user_account"),
+    field("token_hash", 64), field("csrf_token", 64),
+    Column("expires_at", DateTime, nullable=False, index=True), UniqueConstraint("token_hash"),
+)
+user_session = scoped_table(
+    "user_session", parent("user_id", "user_account"),
     field("token_hash", 64), field("csrf_token", 64),
     Column("expires_at", DateTime, nullable=False, index=True), UniqueConstraint("token_hash"),
 )
@@ -146,6 +152,7 @@ word_set = scoped_table(
 word = scoped_table(
     "forbidden_word", parent("word_set_id", "word_set"), field("term", 160), field("normalized_term", 160),
     field("category", 24), field("risk", 12), field("platform_scope", 16),
+    Column("enabled", Boolean, nullable=False, server_default=true()),
     UniqueConstraint("word_set_id", "normalized_term", "platform_scope", name="uq_word_scope"),
 )
 compliance_check = scoped_table(

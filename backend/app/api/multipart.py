@@ -9,7 +9,7 @@ from fastapi import APIRouter, Request
 from sqlalchemy import select, update
 from starlette.concurrency import run_in_threadpool
 
-from app.api.mock_content import content_session
+from app.api.access import content_session
 from app.contracts.multipart import MultipartUpload, PART_BYTES
 from app.core import media_store
 from app.persistence import tables as db
@@ -17,14 +17,14 @@ from app.services import materials
 from app.services.common import DomainError, add, audit
 from app.services.publication import lock_record
 
-router = APIRouter(prefix="/mock/workspace/material-uploads", tags=["Mock multipart uploads"])
+router = APIRouter(prefix="/material-uploads", tags=["multipart uploads"])
 TTL = timedelta(hours=24)
 
 
 def store(request):
     result = request.app.state.object_store
     if result is None:
-        raise DomainError(503, "OBJECT_STORE_UNAVAILABLE", "开发 MinIO 尚未配置。")
+        raise DomainError(503, "OBJECT_STORE_UNAVAILABLE", "私有对象存储 尚未配置。")
     return result
 
 
@@ -143,7 +143,7 @@ async def upload_part(upload_key: UUID, part: int, request: Request):
 def prepare_thumbnail(s3, row, settings):
     if s3.exists(row["id"], thumbnail=True):
         return
-    with TemporaryDirectory(prefix="material-finalize-", dir=settings.mock_material_directory) as temporary:
+    with TemporaryDirectory(prefix=f"material-{settings.environment}-finalize-", dir=settings.media_path) as temporary:
         source, target = Path(temporary) / "original", Path(temporary) / "thumbnail.jpg"
         body = s3.read(row["id"])["Body"]
         try:
@@ -176,8 +176,8 @@ def complete(upload_key: UUID, request: Request):
                 raise DomainError(409, "INVALID_PARTS", "分片长度不正确。")
             s3.finish(key, row["multipart_id"], parts)
         settings = request.app.state.settings
-        if settings.mock_material_directory:
-            settings.mock_material_directory.mkdir(parents=True, exist_ok=True)
+        if settings.media_path:
+            settings.media_path.mkdir(parents=True, exist_ok=True)
         try:
             prepare_thumbnail(s3, row, settings)
         except DomainError as error:

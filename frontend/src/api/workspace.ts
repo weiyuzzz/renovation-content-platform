@@ -1,3 +1,18 @@
+export let isMock = false
+export let environmentName = ''
+let base = ''
+
+export async function loadRuntime() {
+  const response = await fetch('/api/v1/runtime', { cache: 'no-store', signal: AbortSignal.timeout(10000) })
+  if (!response.ok) throw new Error('Runtime unavailable')
+  const runtime = await response.json()
+  if (!['mock', 'account'].includes(runtime.mode)) throw new Error('Unknown workspace')
+  isMock = runtime.mode === 'mock'
+  base = isMock ? '/api/v1/mock/workspace' : '/api/v1/workspace'
+  environmentName = isMock ? '测试环境' : runtime.environment === 'production' ? '正式环境'
+    : runtime.environment === 'staging' ? '预发布环境' : '独立演练环境'
+}
+
 export type Role = 'operator' | 'owner' | 'author'
 export type ProfileStatus = 'active' | 'incubating' | 'paused'
 
@@ -45,7 +60,7 @@ export class ApiError extends Error {
 }
 
 export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch('/api/v1/mock/workspace' + path, {
+  const response = await fetch(base + path, {
     ...options,
     headers: { Accept: 'application/json', ...options.headers },
     signal: options.signal ?? AbortSignal.timeout(10000),
@@ -57,7 +72,7 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
     const message = typeof payload?.error?.message === 'string'
       ? payload.error.message
       : response.status === 404
-        ? '未找到可访问的档案或测试服务。'
+        ? '未找到可访问的记录。'
         : '请求失败，请稍后重试。'
     throw new ApiError(response.status, message, payload)
   }
@@ -73,9 +88,10 @@ export function write(method: string, body?: object, csrf?: string): RequestInit
 }
 
 export const workspace = {
-  accounts: () => request<{ items: Account[] }>('/accounts'),
+  accounts: (all = false) => request<{ items: Account[] }>('/accounts' + (all ? '?all_accounts=true' : '')),
   session: () => request<Session>('/auth/session'),
   signIn: (accountId: string) => request<Session>('/auth/login', write('POST', { account_id: accountId })),
+  login: (username: string, password: string) => request<Session>('/auth/login', write('POST', { username, password })),
   signOut: (csrf: string) => request<void>('/auth/logout', write('POST', undefined, csrf)),
   profiles: () => request<{ items: Profile[]; editors: Omit<Account, 'role'>[] }>('/ips'),
   profile: (id: string, signal?: AbortSignal) => request<Profile>('/ips/' + encodeURIComponent(id), { signal }),

@@ -1,5 +1,7 @@
 # REST API 规范
 
+当前独立账号接口、数据切换与验证步骤见 [独立账号演练](ACCOUNT-REHEARSAL.md)。下文早期开发记录保留用于追踪。
+
 S0 已实现 `GET /api/v1/health` 和 `GET /api/v1/ready`。本轮在开发及测试环境增加显式标记的 Mock 路由。通用 P0 REST 合同仍需结合 [待确认事项](DECISIONS.md) 冻结。FastAPI 在 `/docs` 和 `/openapi.json` 输出当前已实现合同。
 
 ## 公共约定
@@ -150,3 +152,47 @@ stateDiagram-v2
 | `POST /material-uploads/{id}/complete` | 集齐分片后合并，校验文件并生成缩略图，返回素材 ID。相同任务重试保持幂等。 |
 
 素材列表新增 `archived` 筛选，默认看在用素材，响应中的 `multipart` 表示是否配置 MinIO。 `PUT /materials/tags/batch` 传 `material_ids,tags`，单批最多 50 条，追加并归一去重，整批事务提交。 `GET /materials/{id}/references` 返回有权查看的脚本、草稿用途或版本号。 `PUT /materials/{id}/archive` 传 `archived: true/false`，可以恢复，存在草稿或历史版本引用时归档返回 409。
+
+## 对标、选题与设置的开发会话接口
+
+以下路径以 `/api/v1/mock/workspace` 为前缀。写操作需会话、CSRF 和服务端角色/IP 授权。
+
+| 方法与路径 | 合同 |
+| --- | --- |
+| GET `/benchmark`、`/benchmark/videos/{id}` | 账号、带来源的采集记录和视频详情。列表支持 `q`（账号名或链接）、`source`、`account_id`、`offset`、`limit`。缺失指标为 `null`，计数为十进制字符串。 |
+| POST `/benchmark/import` | 操盘手导入内置 Mock 或提交人工竞品 DTO，复用外部键及指纹去重。 |
+| GET、POST `/benchmark/videos/{id}/analyses` | 读取当前 IP 范围内的拆解，提交目标 IP、钩子、分段、节奏、转化和结论。老板只读。 |
+| POST `/benchmark/analyses/{id}/topics`、GET `/topics` | 拆解转待写选题，可按 IP 和状态查阅并返回关联脚本。 |
+| PUT `/topics/{id}/status`、POST `/topics/{id}/script` | 更新待写、已排期或已废弃。未废弃选题可启动草稿，重复调用返回同一已有草稿。 |
+| GET、POST `/settings/word-versions` | 查看当前或指定版本。操盘手按 `expected_version` 发布完整词条快照，或以 `restore_version` 恢复为一个新的版本。 |
+| GET `/scripts/{id}/compliance-history` | 按 `scope`、`offset` 查看原词库版本、结果、命中和时间，遵守脚本读取权限。 |
+| GET `/settings/audit` | 老板、操盘手查询。支持 `actor_id`、完整 `action`、`object_id`、起始包含和结束不包含的时间戳、`offset`。返回审计元数据。 |
+| GET `/migration/feishu/sample` | 操盘手下载 `fixture-v1` JSON 示例。 |
+| POST `/migration/feishu/preflight`、`/migration/feishu/apply` | `mapping_version=fixture-v1`。省略 `records` 读取内置 Mock，提供数组视为人工测试导入（每批最多 200 行）。报告含逐行问题、状态和按 IP 汇总。导入重新检查，任何错误拒绝整批。相同来源键和指纹重跑跳过，内容冲突拒绝。 |
+
+## 测试账号与 IP 授权
+
+- `GET /api/v1/mock/workspace/settings/users` 仅操盘手可读，返回测试账号、五类角色和 IP 选项。写操作需操盘手会话与 CSRF。
+- `POST /api/v1/mock/workspace/settings/users` 接收 `username`、`display_name`、`enabled`、`roles`、`ip_ids`。更新使用 `PUT /api/v1/mock/workspace/settings/users/{id}`，用 `expected_revision` 替代账号名。授权与启停变化随事务撤销账号全部会话。所见版本已改变时拒绝覆盖，完全相同的重试可安全返回。
+- `GET /api/v1/mock/workspace/accounts?all_accounts=true` 提供模拟登录页的可登录账号。原有默认角色快捷入口继续可用。
+- 脚本和对标读取的 IP 项增加 `can_write`。兼任老板和编导时仍只写入已授权 IP。授权变更审计提供启用状态、角色代码和 IP ID 的前后值。
+
+### 运营看板 #14 试算字段
+
+`GET /api/v1/mock/workspace/dashboard` 在现有返回中加入 `trial_metrics`。应用相同日期、IP 筛选、登录角色和数据范围。时间归属按北京时间实际发布日，数据复用 `publish_plan`、`published_video`、`platform_account` 及 `video_metric_snapshot`，无需迁移。
+
+| 字段 | 含义 |
+| --- | --- |
+| `alert_threshold_pct`、`breakout_min_samples`、`breakout_multiplier` | 当前开发试算参数 |
+| `ips[].average`、`ips[].accounts[].average` | IP 和账号七日均播，十进制字符串或 `null`。`published`、`recorded`、`sources` 提供分母、覆盖数和回填来源，`plan_ids` 指向成片明细 |
+| `ips[].evaluated`、`ips[].breakouts`、`ips[].videos` | 爆款已判定数、命中数和成片判定。每条含七日播放值、基线样本数、中位数及三态 `is_breakout` |
+| `ips[].daily` | 每个自然日的 `published` 和 `views` 环比，含前值、当日值、百分比、状态及两日成片 ID。状态包括 `comparable`、`increase`、`decrease`、`incomplete`、`no_baseline`、`zero_baseline` |
+| `details` | 按授权排期 ID 索引标题和有效七日播放值，包括首个筛选日前一日成片供下钻。历史爆款基线只返回样本数和中位数 |
+
+公式、观察窗口和缺值条件见 [决策记录](DECISIONS.md#14-看板指标开发试算)。
+
+## 独立账号工作台
+
+GET /api/v1/runtime 仅返回 mode（mock 或 account）和 environment。账号模式前缀为 /api/v1/workspace，不注册 Mock 路由或测试账号枚举。POST /auth/login 接受 username 和 password，返回 user、csrf_token，设置 8 小时 HttpOnly、SameSite Strict Cookie，预发布/生产强制 Secure。GET /auth/session 查询会话。写请求及 POST /auth/logout 需 X-CSRF-Token。连续 5 次密码错误暂停登录 5 分钟。POST /settings/users 新建账号必须有 password，PUT /settings/users/{id} 可重置密码，重置和权限变更都撤销会话。
+
+IP、脚本、合规、排期、发布、看板、素材、用户、对标、选题和审计沿用工作台相对路径。独立模式对标导入仅接受 manual。GET /migration/feishu/sample 下载空模板。POST /migration/feishu/preflight 接受 draft-v1、source_table 与 records，返回逐行校验和 preview_hash。POST /migration/feishu/apply 提交同一批次和 preview_hash，重新校验。冲突行或未知 IP 导致整批拒绝，内容或 IP 映射变化须重新预检。详见 [演练指南](ACCOUNT-REHEARSAL.md)。

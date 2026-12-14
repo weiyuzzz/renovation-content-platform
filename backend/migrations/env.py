@@ -5,8 +5,21 @@ from app.core.database import make_engine
 from app.persistence.tables import metadata
 
 
+def migrate_connection(connection) -> None:
+    context.configure(connection=connection, target_metadata=metadata)
+    with context.begin_transaction():
+        context.run_migrations()
+
+
 def run_migrations() -> None:
-    url = Settings().database_url
+    connection = context.config.attributes.get("connection")
+    if connection is not None:
+        migrate_connection(connection)
+        return
+
+    settings = Settings()
+    settings.validate_startup()
+    url = settings.database_url
     if url is None:
         raise RuntimeError("Set APP_DB_HOST, APP_DB_USER, APP_DB_PASSWORD and APP_DB_NAME.")
 
@@ -19,9 +32,7 @@ def run_migrations() -> None:
     engine = make_engine(url)
     try:
         with engine.connect() as connection:
-            context.configure(connection=connection, target_metadata=metadata)
-            with context.begin_transaction():
-                context.run_migrations()
+            migrate_connection(connection)
     finally:
         engine.dispose()
 

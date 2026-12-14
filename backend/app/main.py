@@ -2,7 +2,9 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy import URL
 
 from app.api.health import router as health_router
 from app.core.config import Settings
@@ -11,12 +13,20 @@ from app.core.seed_policy import mock_data_allowed
 from app.services.common import DomainError
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, preview_database: URL | None = None) -> FastAPI:
     config = settings if settings is not None else Settings()
+
+    if preview_database is not None and not mock_data_allowed(config):
+        raise ValueError("The preview database requires an isolated mock environment.")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        url = config.database_url if config.check_database else None
+        config.validate_startup(preview_database=preview_database)
+        if config.minio_endpoint:
+            from app.core.object_store import ObjectStore
+
+            app.state.object_store = ObjectStore(config)
+        url = (preview_database or config.database_url) if config.check_database else None
         engine = make_engine(url) if url is not None else None
         app.state.engine = engine
         try:
@@ -31,23 +41,37 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.state.check_database = config.check_database
     api.include_router(health_router, prefix="/api/v1")
 
-    @api.exception_handler(DomainError)
-    async def domain_error(request: Request, error: DomainError) -> JSONResponse:
-        return JSONResponse(
-            status_code=error.status,
-            content={
-                "mode": "mock",
-                "error": {"code": error.code, "message": str(error)},
-            },
-            headers={"X-Integration-Mode": "mock"},
-        )
+    from app.api import access, benchmark, content, material, multipart, profiles, settings as settings_api, users
 
-    if mock_data_allowed(config):
-        from app.api.mock import router as mock_router
-        from app.api.mock_content import router as content_router
-        from app.api.mock_material import router as material_router
-        from app.api.mock_multipart import router as multipart_router
-        from app.api.mock_workspace import router as workspace_router
+    is_mock = mock_data_allowed(config)
+    api.state.is_mock = is_mock
+    api.state.mode = "mock" if is_mock else "account"
+
+    @api.get("/api/v1/runtime")
+    def runtime():
+        return JSONResponse({"mode": api.state.mode, "environment": config.environment},
+                            headers={"Cache-Control": "no-store"})
+
+    @api.exception_handler(DomainError)
+    async def domain_error(request: Request, error: DomainError):
+        return JSONResponse(status_code=error.status, content={
+            "mode": api.state.mode, "error": {"code": error.code, "message": str(error)},
+        })
+
+    @api.exception_handler(RequestValidationError)
+    async def invalid_input(request: Request, error: RequestValidationError):
+        # Never reflect a submitted password, document or other field values.
+        return JSONResponse(status_code=422, content={
+            "error": {"code": "INVALID_INPUT", "message": "请核对必填项、字段格式和长度。"},
+            "detail": [{"loc": item["loc"], "type": item["type"]} for item in error.errors()],
+        })
+
+    prefix = "/api/v1/mock/workspace" if is_mock else access.PATH
+    for module in (profiles, content, material, multipart, users, settings_api, benchmark):
+        api.include_router(module.router, prefix=prefix)
+
+    if is_mock:
+        from app.api import mock, mock_migration, mock_workspace
 
         @api.middleware("http")
         async def mark_mock(request: Request, call_next):
@@ -56,14 +80,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 response.headers["X-Integration-Mode"] = "mock"
             return response
 
-        api.include_router(mock_router, prefix="/api/v1")
-        api.include_router(workspace_router, prefix="/api/v1")
-        api.include_router(content_router, prefix="/api/v1")
-        api.include_router(material_router, prefix="/api/v1")
-        api.include_router(multipart_router, prefix="/api/v1")
-        if config.minio_endpoint:
-            from app.core.object_store import ObjectStore
-            api.state.object_store = ObjectStore(config)
+        for module in (mock, mock_workspace, mock_migration):
+            api.include_router(module.router, prefix="/api/v1")
+    else:
+        from app.api import migration
+        api.include_router(access.router, prefix=prefix)
+        api.include_router(migration.router, prefix=prefix)
     return api
 
 

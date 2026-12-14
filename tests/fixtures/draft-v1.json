@@ -1,0 +1,24 @@
+{
+  "mapping_version": "draft-v1",
+  "source_table": "rehearsal-only",
+  "records": [
+    {
+      "source_key": "demo-row-001",
+      "ip_key": "演练 IP 1",
+      "title": "演练稿 · 瓷砖验收",
+      "content": {
+        "content_provider": "演练组",
+        "construction_phase": "泥瓦",
+        "main_content": "记录瓷砖铺贴验收的三个步骤。",
+        "opening": "今天来看一面刚贴完的墙。",
+        "middle": "先看平整度，再查看拼缝和转角。",
+        "ending": "记下问题，约定复查时间。",
+        "compliance_checklist": ["人工复核"],
+        "platform_copy": {"douyin": "现场看看瓷砖验收。", "xiaohongshu": null, "wechat_moments": null},
+        "cover_title_reference": "瓷砖怎么验收",
+        "alternative_titles": {"douyin": [], "xiaohongshu": [], "wechat_moments": []},
+        "video_tag_references": ["演练"]
+      }
+    }
+  ]
+}

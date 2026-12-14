@@ -3,6 +3,7 @@ import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue
 import { states, type Milestone } from '../api/content'
 import { milestones, milestoneNames, readDashboard, type Dashboard, type DashboardItem } from '../api/dashboard'
 import DashboardOperations from './DashboardOperations.vue'
+import DashboardTrialMetrics from './DashboardTrialMetrics.vue'
 import { ApiError, errorMessage } from '../api/workspace'
 
 const DashboardTrend = defineAsyncComponent(() => import('./DashboardTrend.vue'))
@@ -133,6 +134,8 @@ onUnmounted(() => pending?.abort())
         </dl>
         <p class="dashboard-note">播放量归入实际发布日。三个节点分别汇总已回填的播放量。</p>
       </section>
+
+      <DashboardTrialMetrics :data="data.trial_metrics" />
 
       <DashboardOperations :data="data" />
 

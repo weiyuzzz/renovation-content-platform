@@ -1,18 +1,17 @@
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
-from hmac import compare_digest
+from hmac import compare_digest, digest
 from secrets import token_urlsafe
-from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
-from sqlalchemy import delete, select, update
+from pydantic import BaseModel
+from sqlalchemy import delete, select
 
 from app.api.mock_access import mock_identity, mock_transaction
 from app.core.seed_policy import DATASET
 from app.persistence import tables as db
-from app.services import ip_profiles
+from app.api.profiles import accounts_for_role
 from app.services.common import add, audit, DomainError
 
 router = APIRouter(prefix="/mock/workspace", tags=["Mock workspace"])
@@ -25,41 +24,16 @@ class SignIn(BaseModel):
     account_id: UUID
 
 
-ShortText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
-Topic = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
-
-
-class ProfileInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    canonical_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
-    positioning: ShortText
-    voice: ShortText
-    audience: ShortText
-    avoid_topics: list[Topic] = Field(max_length=20)
-    must_topics: list[Topic] = Field(max_length=20)
-    owner_id: UUID | None
-    status: Literal["active", "paused", "incubating"]
-    weekly_minimum: int | None = Field(ge=0, le=365)
-    douyin_handle: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=150)] | None
-
-
 def now():
     return datetime.now(UTC).replace(tzinfo=None)
 
 
-def key_hash(value: str) -> str:
-    return sha256(value.encode()).hexdigest()
-
-
-def accounts_for_role(connection, role_code):
-    return connection.execute(select(db.user.c.id, db.user.c.display_name, db.user.c.username).select_from(
-        db.user.join(db.user_role, db.user.c.id == db.user_role.c.user_id)
-        .join(db.role, db.user_role.c.role_id == db.role.c.id)
-    ).where(
-        db.user.c.seed_namespace == DATASET, db.user.c.enabled,
-        db.user_role.c.seed_namespace == DATASET, db.role.c.seed_namespace == DATASET,
-        db.role.c.code == role_code,
-    ).order_by(db.user.c.username)).mappings()
+def key_hash(request: Request, value: str) -> str:
+    settings = request.app.state.settings
+    material = f"{settings.environment}:{settings.db_name}:{value}".encode()
+    if settings.mock_session_key:
+        return digest(settings.mock_session_key.get_secret_value().encode(), material, "sha256").hex()
+    return sha256(material).hexdigest()
 
 
 def workspace_session(request, connection, *, write=False):
@@ -67,7 +41,7 @@ def workspace_session(request, connection, *, write=False):
     if not key:
         raise DomainError(401, "DEMO_SESSION_REQUIRED", "请先登录测试工作台。")
     statement = select(db.workspace_session).where(
-        db.workspace_session.c.token_hash == key_hash(key),
+        db.workspace_session.c.token_hash == key_hash(request, key),
         db.workspace_session.c.seed_namespace == DATASET,
         db.workspace_session.c.expires_at > now(),
     )
@@ -84,13 +58,20 @@ def workspace_session(request, connection, *, write=False):
 
 
 @router.get("/accounts")
-def demo_accounts(request: Request):
+def demo_accounts(request: Request, all_accounts: bool = False):
     with mock_transaction(request) as connection:
         items = []
         for role in WORKSPACE_ROLES:
-            account = accounts_for_role(connection, role).first()
-            if account is not None:
+            matches = accounts_for_role(connection, role, DATASET)
+            if all_accounts:
+                items.extend({**account, "role": role} for account in matches)
+            elif (account := matches.first()) is not None:
                 items.append({**account, "role": role})
+        if all_accounts:
+            unique = {}
+            for account in items:
+                unique.setdefault(account["id"], account)
+            items = list(unique.values())
         return {"mode": "mock", "items": items}
 
 
@@ -104,10 +85,10 @@ def login(body: SignIn, request: Request, response: Response):
         old_key = request.cookies.get(COOKIE)
         condition = db.workspace_session.c.expires_at <= now()
         if old_key:
-            condition = condition | (db.workspace_session.c.token_hash == key_hash(old_key))
+            condition = condition | (db.workspace_session.c.token_hash == key_hash(request, old_key))
         connection.execute(delete(db.workspace_session).where(db.workspace_session.c.seed_namespace == DATASET, condition))
         session_id = add(connection, db.workspace_session, actor, user_id=actor.id,
-                         token_hash=key_hash(token), csrf_token=csrf, expires_at=now() + LIFETIME)
+                         token_hash=key_hash(request, token), csrf_token=csrf, expires_at=now() + LIFETIME)
         audit(connection, actor, "workspace.sign_in", "mock_workspace_session", session_id)
     response.set_cookie(COOKIE, token, max_age=int(LIFETIME.total_seconds()), httponly=True,
                         secure=request.url.scheme == "https", samesite="strict", path="/api/v1/mock/workspace")
@@ -132,71 +113,3 @@ def logout(request: Request):
     response = Response(status_code=204)
     response.delete_cookie(COOKIE, path="/api/v1/mock/workspace")
     return response
-
-
-@router.get("/ips")
-def list_profiles(request: Request):
-    with mock_transaction(request) as connection:
-        actor, _, _ = workspace_session(request, connection)
-        result = {"mode": "mock", "items": ip_profiles.list_profiles(connection, actor), "editors": []}
-        if "operator" in actor.roles:
-            result["editors"] = [dict(row) for row in accounts_for_role(connection, "author")]
-        return result
-
-
-@router.get("/ips/{profile_id}")
-def profile(profile_id: UUID, request: Request):
-    with mock_transaction(request) as connection:
-        actor, _, _ = workspace_session(request, connection)
-        return ip_profiles.get_profile(connection, actor, str(profile_id))
-
-
-def save_profile(connection, actor, body, profile_id=None):
-    actor.require_operator()
-    before = None
-    if profile_id is not None:
-        locked = connection.scalar(select(db.ip.c.id).where(
-            db.ip.c.id == profile_id, db.ip.c.seed_namespace == DATASET,
-        ).with_for_update())
-        if locked is None:
-            raise DomainError(404, "PROFILE_NOT_FOUND", "档案已不存在。")
-        before = ip_profiles.get_profile(connection, actor, profile_id)
-
-    values = body.model_dump(mode="json", exclude={"douyin_handle"})
-    if values["owner_id"]:
-        authors = {entry["id"] for entry in accounts_for_role(connection, "author")}
-        if values["owner_id"] not in authors:
-            raise DomainError(422, "INVALID_EDITOR", "请选择可用的编导账号。")
-    if profile_id is None:
-        profile_id = add(connection, db.ip, actor, **values)
-    else:
-        connection.execute(update(db.ip).where(db.ip.c.id == profile_id).values(**values))
-
-    handle = body.douyin_handle
-    account_id = connection.scalar(select(db.platform_account.c.id).where(
-        db.platform_account.c.ip_id == profile_id, db.platform_account.c.platform == "douyin",
-        db.platform_account.c.seed_namespace == DATASET,
-    ).order_by(db.platform_account.c.active.desc(), db.platform_account.c.id).limit(1).with_for_update())
-    if account_id is None and handle:
-        add(connection, db.platform_account, actor, ip_id=profile_id, platform="douyin", handle=handle, active=True)
-    if account_id is not None:
-        account = {"active": False} if handle is None else {"active": True, "handle": handle}
-        connection.execute(update(db.platform_account).where(db.platform_account.c.id == account_id).values(**account))
-    after = ip_profiles.get_profile(connection, actor, profile_id)
-    audit(connection, actor, "ip.update" if before else "ip.create", "ip_account", profile_id,
-          ip_id=profile_id, before=before, after=after)
-    return after
-
-
-@router.post("/ips", status_code=201)
-def create_profile(body: ProfileInput, request: Request):
-    with mock_transaction(request) as connection:
-        actor, _, _ = workspace_session(request, connection, write=True)
-        return save_profile(connection, actor, body)
-
-
-@router.put("/ips/{profile_id}")
-def update_profile(profile_id: UUID, body: ProfileInput, request: Request):
-    with mock_transaction(request) as connection:
-        actor, _, _ = workspace_session(request, connection, write=True)
-        return save_profile(connection, actor, body, str(profile_id))

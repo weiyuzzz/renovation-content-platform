@@ -1,4 +1,3 @@
-from contextlib import contextmanager
 from datetime import date, timedelta
 from typing import Annotated
 from uuid import UUID
@@ -8,16 +7,16 @@ from fastapi.responses import JSONResponse
 from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import select
 
-from app.api.mock_access import mock_transaction
-from app.api.mock_workspace import workspace_session
+from app.api.access import content_session
 from app.contracts.script import DraftUpdate, ScanRequest, Scope, ScriptCommand, ScriptDraft
 from app.external.douyin import PlaybackEntry, PublicationEntry
 from app.persistence import tables as db
 from app.services import analytics, scripting
+from app.services.dashboard_metrics import TrialRules
 from app.services.common import DomainError, utc_naive
 from app.services.publication import record_playback, register, reschedule, schedule
 
-router = APIRouter(prefix="/mock/workspace", tags=["Mock content operations"])
+router = APIRouter(tags=["content operations"])
 MILESTONES = (1, 3, 7)
 
 
@@ -29,13 +28,6 @@ class NewSchedule(BaseModel):
 class ScheduleMove(BaseModel):
     scheduled_at: AwareDatetime
     expected_revision: int = Field(ge=1)
-
-
-@contextmanager
-def content_session(request):
-    with mock_transaction(request) as connection:
-        actor, _, _ = workspace_session(request, connection, write=request.method != "GET")
-        yield connection, actor
 
 
 @router.get("/scripts")
@@ -106,6 +98,7 @@ def calendar(request: Request, start: AwareDatetime, end: AwareDatetime):
             db.plan.c.id, db.plan.c.ip_id, db.plan.c.scheduled_at, db.plan.c.status, db.plan.c.revision,
             db.version.c.script_id, db.version.c.title, db.version.c.version_no,
         ).join(db.version, db.version.c.id == db.plan.c.version_id).where(
+            db.version.c.seed_namespace == actor.seed_namespace,
             db.plan.c.seed_namespace == actor.seed_namespace, scripting.visibility(actor, db.plan.c.ip_id),
             db.plan.c.scheduled_at >= start_at, db.plan.c.scheduled_at < end_at,
             db.plan.c.status.in_(("scheduled", "published")),
@@ -120,6 +113,7 @@ def calendar(request: Request, start: AwareDatetime, end: AwareDatetime):
                 & (db.version.c.version_no == db.script.c.current_version_no),
             ).join(db.ip, db.ip.c.id == db.script.c.ip_id)).where(
                 db.script.c.seed_namespace == actor.seed_namespace, db.script.c.status == "approved",
+                db.version.c.seed_namespace == actor.seed_namespace, db.ip.c.seed_namespace == actor.seed_namespace,
                 db.ip.c.status != "paused",
             ).order_by(db.version.c.title)).mappings()]
         return {"ips": scripting.scoped_ips(connection, actor), "candidates": candidates,
@@ -213,5 +207,13 @@ def save_playback(video_id: UUID, milestone: int, body: PlaybackEntry, request: 
 
 @router.get("/dashboard")
 def dashboard(request: Request, start: date, end: date, ip_id: UUID | None = None):
+    settings = request.app.state.settings
     with content_session(request) as (connection, actor):
-        return analytics.dashboard(connection, actor, start, end, str(ip_id) if ip_id else None)
+        return analytics.dashboard(
+            connection, actor, start, end, str(ip_id) if ip_id else None,
+            trial_rules=TrialRules(
+                settings.dashboard_alert_threshold_pct,
+                settings.dashboard_breakout_min_samples,
+                settings.dashboard_breakout_multiplier,
+            ),
+        )

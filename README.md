@@ -1,6 +1,6 @@
 # 家装多 IP 内容投放管理平台
 
-当前交付 S0 基础工程及 P0 开发数据、Mock 导入和抖音人工登记后端。Web 首页已提供开发登录、后台导航和 IP 档案。P0 范围、架构和开发路线见 `docs/`。
+P0 已支持 Mock 工作台及独立账号工作台。优先阅读 [零外部依赖的账号演练、CSV 转换与切换指南](docs/ACCOUNT-REHEARSAL.md)。正式环境接入和验收仍需核对实际样本、权限与部署配置。
 
 ```text
 backend/      FastAPI、SQLAlchemy、Alembic、Pytest
@@ -45,6 +45,7 @@ docker compose exec api python -m alembic upgrade head
 Set-Location backend
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+$env:APP_ENVIRONMENT = 'development'
 $env:APP_CHECK_DATABASE = 'false'
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
@@ -99,3 +100,48 @@ Invoke-RestMethod http://127.0.0.1:8000/api/v1/mock/feishu/scripts -Headers $moc
 在本地 `.env` 中设置 `MATERIAL_MINIO_ENDPOINT=http://minio:9000`、`MINIO_ROOT_USER` 和 `MINIO_ROOT_PASSWORD`，可选 `MATERIAL_MINIO_BUCKET`，默认 `content-materials-dev`。运行 `docker compose --profile assets up --build`，并按已有迁移／种子流程升级数据库。接入本机 MinIO 时，后端使用 `APP_MINIO_ENDPOINT`、`APP_MINIO_ACCESS_KEY`、`APP_MINIO_SECRET_KEY`、`APP_MINIO_BUCKET`。初次上传可创建开发私有桶。目标运行环境可预置私有桶和专用服务账号。浏览器使用安全来源（HTTPS 或 localhost）计算 SHA-256。
 
 相同 IP、素材类型和原文件可在最近一次开始后的 24 小时内重复选择以续传。过期任务再次选择时会重新建立上传；无人继续的暂存分片清理由存储生命周期管理。正式运维需配置和验证该规则。
+
+## 无 Docker 的本机模拟演示
+
+后端使用 Python 3.12，前端使用 Node.js 22.12 或更新版本。视频上传需要本机 FFmpeg。后端启动时在项目根目录的 `data/preview` 创建隔离 SQLite 库，应用迁移并补齐种子。再次启动会保留演示编辑。
+
+从项目根目录进入后端，在终端一执行：
+
+```sh
+cd backend
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-dev.txt
+.venv/bin/python -m seeds.preview
+```
+
+从项目根目录进入前端，在终端二执行：
+
+```sh
+cd frontend
+npm ci
+npm run dev
+```
+
+打开 [工作台](http://127.0.0.1:5173/)，选择操盘手查看「对标与选题」及「系统设置」。后端仅监听本机。使用不同端口时，通过 `seeds.preview --port` 和前端 `API_PROXY_TARGET` 配对配置。该方式用于开发演示和自动验证。MySQL、MinIO 和实际账号仍走各自的部署与验收流程。
+
+## 模拟授权与恢复回归
+
+在工作台选择操盘手，从「系统设置」进入「用户与授权」。修改测试账号的启用状态、角色或 IP 授权会撤销该账号的会话。可在登录页的「更多测试账号」切到新建账号核对授权范围。
+
+有 Docker Engine 和 Node.js 时，在仓库根目录执行：
+
+```sh
+bash scripts/rehearse-compose-recovery.sh
+```
+
+脚本使用两个随机名称的 Compose 项目、独立数据库和对象卷以及随机临时凭据。默认占用本机 55000–55003、55010–55013 端口，可用 `P0_RECOVERY_PORT_BASE` 调整。演练包含初次部署、MySQL 故障及恢复、模拟素材续传、已有库迁移、逻辑备份及停写后的对象卷备份，最后在新环境核对账号授权、脚本引用以及素材原件和缩略图哈希。退出时清理本次测试项目、卷和临时文件。MinIO 卷备份仅适用于此次同版本隔离恢复演练。
+
+浏览器用例需先启动一套隔离的模拟工作台，在根目录执行：
+
+```sh
+npm --prefix frontend ci
+(cd frontend && npx playwright install chromium)
+node frontend/tests/workspace.mjs
+```
+
+通过 `P0_BROWSER_URL` 配置测试地址，可用 `P0_BROWSER_ARTIFACTS` 保存桌面和移动截图。GitHub Actions 的 `P0 regression` 分别运行浏览器回归和 Compose 恢复。

@@ -13,22 +13,21 @@ from pydantic import ValidationError
 from sqlalchemy import select, update
 from starlette.concurrency import run_in_threadpool
 
-from app.api.mock_content import content_session
+from app.api.access import content_session
 from app.contracts.material import Archive, BatchTags, Kind, Tag, Tags, Upload
 from app.core import media_store
 from app.persistence import tables as db
 from app.services import materials, scripting
 from app.services.common import DomainError, audit
 from app.services.publication import lock_record
-from mocks.media_catalog import MEDIA_DIR, MEDIA_TYPES
 
-router = APIRouter(prefix="/mock/workspace/materials", tags=["Mock materials"])
+router = APIRouter(prefix="/materials", tags=["materials"])
 
 
 def storage(request):
-    directory = request.app.state.settings.mock_material_directory
+    directory = request.app.state.settings.media_path
     if directory is None:
-        raise DomainError(503, "MEDIA_STORAGE_UNAVAILABLE", "开发素材目录尚未配置。")
+        raise DomainError(503, "MEDIA_STORAGE_UNAVAILABLE", "请先配置私有素材存储。")
     return directory.resolve()
 
 
@@ -137,7 +136,7 @@ def edit_tags(material_id: UUID, body: Tags, request: Request):
 def stream_object(request, material_id, thumbnail):
     s3 = request.app.state.object_store
     if s3 is None:
-        raise DomainError(503, "OBJECT_STORE_UNAVAILABLE", "开发 MinIO 尚未配置。")
+        raise DomainError(503, "OBJECT_STORE_UNAVAILABLE", "私有对象存储 尚未配置。")
     byte_range = request.headers.get("range") if not thumbnail else None
     if byte_range and not fullmatch(r"bytes=(?:[0-9]+-[0-9]*|-[0-9]+)", byte_range):
         raise DomainError(416, "INVALID_MEDIA_RANGE", "文件读取范围无效。")
@@ -229,7 +228,10 @@ def media(material_id: UUID, variant: str, request: Request):
             remote_key = None
     if remote_key is not None:
         return stream_object(request, remote_key, variant == "thumbnail")
-    if row["provider"] == "fixture" and row["object_key"] in MEDIA_TYPES:
+    if request.app.state.is_mock and row["provider"] == "fixture":
+        from mocks.media_catalog import MEDIA_DIR, MEDIA_TYPES
+        if row["object_key"] not in MEDIA_TYPES:
+            raise DomainError(404, "NOT_FOUND", "素材文件不可用。")
         path = MEDIA_DIR / row["object_key"]
         if variant == "thumbnail" and row["kind"] == "video":
             path, mime = MEDIA_DIR / "mock-inspection-thumb.jpg", "image/jpeg"
