@@ -2,6 +2,8 @@
 import argparse
 from os import environ
 from pathlib import Path
+from cryptography.fernet import Fernet
+from pydantic import SecretStr
 
 import uvicorn
 from alembic import command
@@ -35,6 +37,13 @@ def prepare(directory, password):
                          material_directory=directory / "private", check_database=True)
     if Path(settings.database_url.database).is_symlink():
         raise ValueError("演练数据库不能使用符号链接。")
+    key_file = directory / "lead.key"
+    if key_file.is_symlink():
+        raise ValueError("密钥不能使用符号链接。")
+    if not key_file.exists():
+        key_file.touch(mode=0o600, exist_ok=False)
+        key_file.write_bytes(Fernet.generate_key())
+    settings.lead_key = SecretStr(key_file.read_text(encoding="ascii"))
     settings.validate_startup()
     engine = make_engine(settings.database_url)
     try:

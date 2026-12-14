@@ -1,5 +1,6 @@
+import re
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from io import BytesIO
 from typing import Literal
@@ -48,7 +49,7 @@ def require(actor, *roles):
 def create(conn, actor, body):
     require(actor, "advertiser")
     video = lock_record(conn, actor, db.video, str(body.video_id))
-    if body.starts > body.ends or body.starts.year < 1000:
+    if body.starts > body.ends or body.starts.year < 1000 or body.starts < (video["published_at"] + timedelta(hours=8)).date():
         raise DomainError(422, "PERIOD", "请检查计划起止日期。")
     key = add(conn, db.campaign, actor, video_id=video["id"], **body.model_dump(exclude={"video_id"}))
     audit(conn, actor, "campaign.create", "ad_campaign", key, after={"video_id": video["id"]})
@@ -80,6 +81,8 @@ def read_sheet(raw):
             entries = []
             for index, row in enumerate(rows, 2):
                 if index > 2001 or len(row) != 6 or not isinstance(row[0], (str, date)):
+                    raise ValueError()
+                if (not isinstance(row[0], date) and not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", row[0])):
                     raise ValueError()
                 if any(isinstance(value, bool) for value in row):
                     raise ValueError()

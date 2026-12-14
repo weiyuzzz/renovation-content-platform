@@ -1,9 +1,12 @@
 from datetime import date
-from fastapi import APIRouter, Request, Response
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Query, Request, Response
 from starlette.concurrency import run_in_threadpool
 
 from app.api.access import content_session
-from app.services import campaigns
+from app.services import campaigns, leads
 from app.services.common import DomainError
 
 router = APIRouter(prefix="/growth", tags=["Offline growth rehearsal"])
@@ -47,3 +50,37 @@ async def upload(request: Request):
         with content_session(request) as (conn, actor):
             return campaigns.import_entries(conn, actor, entries)
     return await run_in_threadpool(commit)
+
+
+@router.get("/leads")
+def listing(request: Request, stage: leads.Stage | None = None, page: int = Query(1, ge=1)):
+    with content_session(request) as (conn, actor):
+        campaigns.require(actor, "lead_staff")
+        return leads.listing(conn, actor, leads.Vault(request.app.state.settings, conn), stage, page)
+
+
+@router.post("/leads")
+def capture(request: Request, body: leads.Contact):
+    with content_session(request) as (conn, actor):
+        campaigns.require(actor, "lead_staff")
+        return leads.capture(conn, actor, body, leads.Vault(request.app.state.settings, conn))
+
+
+@router.put("/leads/{key}")
+def follow(request: Request, key: UUID, body: leads.Follow):
+    with content_session(request) as (conn, actor):
+        campaigns.require(actor, "lead_staff")
+        return leads.follow(conn, actor, str(key), body, leads.Vault(request.app.state.settings, conn))
+
+
+@router.get("/attribution")
+def attribution(request: Request, start: date, end: date, model: Literal["first", "last"]):
+    with content_session(request) as (conn, actor):
+        return leads.attribution(conn, actor, start, end, model)
+
+
+@router.post("/leads/{key}/phone")
+def reveal_phone(request: Request, key: UUID):
+    with content_session(request) as (conn, actor):
+        campaigns.require(actor, "lead_staff")
+        return leads.phone(conn, actor, str(key), leads.Vault(request.app.state.settings, conn))

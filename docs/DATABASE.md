@@ -116,3 +116,5 @@ user_account 新增 failed_attempts 与 blocked_until。独立密码使用随机
 RC1 · advertising_request 以 video_id 唯一关联成片，requested_by 指向操作账号。
 
 二期 · ad_campaign 计划名唯一，按 video_id 关联成片。campaign_spend 按计划和日唯一。金额用定点小数。
+
+二期 · sales_lead 使用带密钥的手机号摘要唯一去重，客户信息加密，阶段和签约日期支持统计。lead_touch 按 lead_id 和 sequence 唯一，保存接触日期、来源、成片与可选计划。

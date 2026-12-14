@@ -200,3 +200,5 @@ IP、脚本、合规、排期、发布、看板、素材、用户、对标、选
 RC1 · 登记发布接受可选布尔 advertise，默认 false。详情 video.ad_request_id 表示是否创建投放占位。
 
 二期 · /growth/campaigns GET 查询 start/end 闭区间、POST 创建计划。GET /growth/template 提供 Excel 模板，POST /growth/spend 上传原始 xlsx，写操作携带 CSRF。
+
+二期 · /growth/leads GET 按 stage 和 page 列出，POST 登记来源，PUT /growth/leads/{id} 按 revision 更新跟进，POST /growth/leads/{id}/phone 授权查看号码。GET /growth/attribution 按 start、end、model=first 或 last 汇总。

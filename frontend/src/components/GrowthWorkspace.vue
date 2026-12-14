@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LeadWorkspace from "./LeadWorkspace.vue"
 import { computed, ref, onMounted } from 'vue'
 import { request, write, errorMessage, ApiError, type Session } from '../api/workspace'
 
@@ -25,11 +26,15 @@ const pending = computed(() => data.value?.videos.filter(v => v.request_id && !d
 const videoLabel = (v:Video) => v.handle + ' · ' + v.title + ' · ' + v.id.slice(0,8)
 const videos = computed(() => new Map(data.value?.videos.map(v => [v.id, videoLabel(v)])))
 const accounts = computed(() => new Map(data.value?.videos.map(v => [v.platform_account_id, v.handle])))
+const generation = ref(0)
 const period = ref('')
+const applied = ref('')
 async function refresh() {
   const query = '?start=' + start.value + '&end=' + end.value
   data.value = await request<Report>('/growth/campaigns' + query)
   period.value = start.value + ' 至 ' + end.value
+  applied.value = query
+  generation.value++
 }
 async function run(action?: () => Promise<void>) {
   if (busy.value) return
@@ -79,6 +84,7 @@ onMounted(() => run())
           <div><dt>表单成本</dt><dd>{{ money(data.total.form_cost) }}</dd></div>
         </dl>
       </section>
+      <LeadWorkspace v-if="roles.operator || roles.owner || roles.lead_staff" :session="session" :period="applied" :generation="generation" :videos="videos" :plans="data.plans" @session-expired="emit('sessionExpired')" />
       <section v-if="canPlan" class="directory-surface dashboard-panel">
         <h2>待填写计划 · {{ pending.length }}</h2>
         <p v-if="!data.videos.length">请先到排期日历登记成片。</p>

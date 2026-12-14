@@ -1,6 +1,6 @@
 from sqlalchemy import (
     JSON, BigInteger, Boolean, CheckConstraint, Column, Date, DateTime, ForeignKey,
-    Integer, Numeric, String, Table, Text, UniqueConstraint, func, true,
+    Index, Integer, Numeric, String, Table, Text, UniqueConstraint, func, true,
 )
 
 from sqlalchemy.dialects import mysql
@@ -193,3 +193,17 @@ spend = scoped_table(
     Column("clicks", Integer, nullable=False), Column("forms", Integer, nullable=False),
     UniqueConstraint("campaign_id", "day"),
 )
+
+lead = scoped_table(
+    "sales_lead", field("phone_digest", 64), Column("details", Text, nullable=False),
+    field("stage", 16), Column("valid", Boolean, nullable=False),
+    Column("signed_on", Date, index=True), Column("revision", Integer, nullable=False),
+    UniqueConstraint("phone_digest"),
+)
+touch = scoped_table(
+    "lead_touch", parent("lead_id", "sales_lead"), parent("video_id", "published_video"),
+    parent("campaign_id", "ad_campaign", nullable=True), field("source", 16),
+    Column("sequence", Integer, nullable=False), Column("day", Date, nullable=False, index=True),
+    UniqueConstraint("lead_id", "sequence"),
+)
+Index("ix_sales_lead_stage_created", lead.c.stage, lead.c.created_at, lead.c.id)
