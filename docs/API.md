@@ -220,3 +220,18 @@ RC1 · 登记发布接受可选布尔 advertise，默认 false。详情 video.ad
 | GET /attribution | start、end、model=first/last，dimension=video（默认）/ip/account/campaign。每行以对应维度的 *_id 标识，无计划时 campaign_id 为 null。仅老板响应含 acquisition_cost。 |
 
 投放读写和负责人范围见 [决策记录](DECISIONS.md)。导入审计 spend.import 关联 spend_batch；campaign.edit、lead.assign、lead.follow 和 lead.phone_view 可查元数据，不暴露 Excel 原文、手机号或跟进快照。
+
+## V2 演练 G07–G09
+
+仍使用上述工作台前缀、会话和 CSRF 规则。预检和确认分别验证账号及权限。
+
+| 接口 | 数据合同 |
+|---|---|
+| GET /leads/template | 操盘手或客资人员下载单页 xlsx。表头为手机号、姓名、意向楼盘、意向工艺、来源类型、接触日期、计划名、来源记录号。楼盘与工艺可空，来源记录号使用文本。 |
+| POST /leads/import/preflight | 原始 xlsx，1 至 500 行、最多 1 MB。返回 created 新客数、merged 新增到已有档案的触点数、skipped 重放行数、errors 行号与原因、preview_hash。预检不入账。 |
+| POST /leads/import | 同一文件及必填 X-Preview-Hash。校验当前身份、文件、计划、客资修订及未处理来源集合。缺摘要或已变化返回 409，行错误返回 422，任一失败整批回滚。成功返回 created、merged、skipped。 |
+| POST /leads/export/preview | 仅操盘手。JSON 传 ids 数组，1 至 20 个不同客资 UUID。返回 count 和 5 分钟一次性 ticket。 |
+| POST /leads/export | 原 ids、ticket 与布尔 confirmed=true。重验权限、选集及修订，失效或重复使用返回 409。成功返回禁止缓存的 xlsx，仅含掩码手机号、阶段和有效性。 |
+| GET /campaigns | 投放汇总增加 trend，按日返回 day、cost、forms、form_cost、alert。未录入日的四项指标为 null。可选 form_limit 为大于零、最多两位小数的元金额。未填或无表单时 alert 为 null。 |
+| GET /attribution | 新增 funnel，contacts、valid、signed 对应同一批去重接触、当前有效和其中同期签约的人数。valid_percent、signed_percent 分别为有效率和有效到签约的百分数（两位小数字符串，零分母为 null）。 |
+| GET /scripts/{id}/deals | 仅操盘手。model=first/last，page 从 1 起。跨版本核对全部签约，返回 items、more。每项含 title、version_no、video_id、plan、day、signed_on、lead_id，不返回客户资料、金额和成本。 |

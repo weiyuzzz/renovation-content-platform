@@ -130,3 +130,9 @@ RC1 · advertising_request 以 video_id 唯一关联成片，requested_by 指向
 | campaign_spend | batch_id 外键、row_no 为 Excel 行号，组合唯一。升级前两列均为空。保留计划与日期唯一约束。 |
 | sales_lead | assignee_id 可空，关联 user_account，新增负责人、创建时间与 ID 联合索引。signed_revision 为签约可参与归因的最大触点序号，旧签约取升级时 revision。 |
 | lead_follow | lead_id、revision 组合唯一，actor_id 为登录账号，details 用同库 Fernet 加密保存本次跟进快照。仅追加，旧客资不虚构历史。 |
+
+## G07–G09 离线导入与审计
+
+本批未改表，迁移头仍为 20261215_growth_ledger。每个新增接触与 external_ref 同一事务提交。provider 为 lead_xlsx，namespace 为 offline-v1，object_type 为 lead_touch，internal_id 指向触点主键。external_id 与 payload_hash 分别为来源号和规范化行内容的带密钥摘要，使用不同前缀。保留唯一约束，避免文件改名、重新排序或并发写入形成重复触点。不存工作簿、原始行或明文事件号。演练密钥需随库独立备份，轮换须同时处理手机号和导入映射。若未来不能重建来源摘要，需保留旧索引密钥或重新核对来源。
+
+lead.import 只记录统计数，单条接触沿用 lead.touch。lead.export_masked 使用服务端签发的一次性随机事件 ID 作为审计主键。生成工作簿前先在同一事务写审计，重用该确认会触发主键冲突。审计含操作者、时间、数量、脱敏标识及内部客资 ID，不保存确认票据、姓名、电话和文件。记录的是服务端生成结果，不能证明浏览器已保存。

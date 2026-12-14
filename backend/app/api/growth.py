@@ -1,4 +1,5 @@
 from datetime import date
+from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
@@ -6,16 +7,17 @@ from fastapi import APIRouter, Query, Request, Response
 from starlette.concurrency import run_in_threadpool
 
 from app.api.access import content_session
-from app.services import campaigns, leads, spend
+from app.services import campaigns, lead_transfer, leads, spend
 from app.services.common import DomainError
 
 router = APIRouter(prefix="/growth", tags=["Offline growth rehearsal"])
 
 
 @router.get("/campaigns")
-def report(request: Request, start: date, end: date):
+def report(request: Request, start: date, end: date,
+           form_limit: Decimal | None = Query(None, gt=0, max_digits=14, decimal_places=2)):
     with content_session(request) as (conn, actor):
-        return campaigns.report(conn, actor, start, end)
+        return campaigns.report(conn, actor, start, end, form_limit)
 
 
 @router.post("/campaigns", status_code=201)
@@ -41,8 +43,7 @@ def ledger(request: Request, start: date, end: date, page: int = Query(1, ge=1, 
 def template(request: Request):
     with content_session(request) as (_, actor):
         campaigns.require(actor, "advertiser")
-        return Response(spend.template(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                        headers={"Content-Disposition": "attachment; filename=spend.xlsx"})
+        return workbook(spend.template(), "spend.xlsx")
 
 
 @router.post("/spend/preflight")
@@ -55,10 +56,45 @@ async def upload(request: Request):
     return await upload_sheet(request, preview=False)
 
 
-async def upload_sheet(request, *, preview):
+@router.get("/leads/template")
+def lead_template(request: Request):
+    with content_session(request) as (_, actor):
+        campaigns.require(actor, "lead_staff")
+        return workbook(lead_transfer.template(), "leads.xlsx")
+
+
+def workbook(data, filename):
+    return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f"attachment; filename={filename}", "Cache-Control": "no-store"})
+
+
+@router.post("/leads/import/preflight")
+async def preview_leads(request: Request):
+    return await upload_sheet(request, preview=True, contacts=True)
+
+
+@router.post("/leads/import")
+async def import_leads(request: Request):
+    return await upload_sheet(request, preview=False, contacts=True)
+
+
+@router.post("/leads/export/preview")
+def preview_export(request: Request, body: lead_transfer.Selection):
+    with content_session(request) as (conn, actor):
+        return lead_transfer.export(conn, actor, body, request.app.state.settings, preview=True)
+
+
+@router.post("/leads/export")
+def export_leads(request: Request, body: lead_transfer.Confirmation):
+    with content_session(request) as (conn, actor):
+        data = lead_transfer.export(conn, actor, body, request.app.state.settings, preview=False)
+        return workbook(data, "masked-leads.xlsx")
+
+
+async def upload_sheet(request, *, preview, contacts=False):
     def authorize():
         with content_session(request) as (_, actor):
-            campaigns.require(actor, "advertiser")
+            campaigns.require(actor, "lead_staff" if contacts else "advertiser")
 
     await run_in_threadpool(authorize)
     data = bytearray()
@@ -68,8 +104,12 @@ async def upload_sheet(request, *, preview):
         data.extend(part)
 
     def commit():
-        sheet = spend.read_sheet(data)
+        sheet = (lead_transfer if contacts else spend).read_sheet(data)
         with content_session(request) as (conn, actor):
+            if contacts:
+                return lead_transfer.process(conn, actor, sheet, data, preview=preview,
+                                             expected=request.headers.get("X-Preview-Hash"),
+                                             settings=request.app.state.settings)
             return spend.process(conn, actor, sheet, data, preview=preview,
                                  expected=request.headers.get("X-Preview-Hash"))
     return await run_in_threadpool(commit)
@@ -131,3 +171,10 @@ def reveal_phone(request: Request, key: UUID):
     with content_session(request) as (conn, actor):
         campaigns.require(actor, "lead_staff")
         return leads.phone(conn, actor, str(key), leads.Vault(request.app.state.settings, conn))
+
+
+@router.get("/scripts/{key}/deals")
+def script_deals(request: Request, key: UUID, model: Literal["first", "last"],
+                 page: int = Query(1, ge=1, le=1000000)):
+    with content_session(request) as (conn, actor):
+        return leads.script_deals(conn, actor, str(key), model, page)

@@ -1,16 +1,13 @@
 """One validator for spreadsheet preview, confirmation and legacy direct uploads."""
-from datetime import UTC, date, datetime
+from datetime import UTC, date
 from decimal import Decimal
 from hashlib import sha256
-from io import BytesIO
-import re
 from uuid import uuid4
-from zipfile import ZipFile
 
-from openpyxl import Workbook, load_workbook
-from pydantic import Field, ValidationError
+from pydantic import Field
 from sqlalchemy import BigInteger, cast, func, select, tuple_
 
+from app.services import workbooks
 from app.persistence import tables as db
 from app.services.campaigns import Input, check_range, ratio, require, totals, video_ids
 from app.services.common import DomainError, add, audit, payload_hash
@@ -28,60 +25,11 @@ class Entry(Input):
 
 
 def template():
-    book = Workbook()
-    book.active.append(COLUMNS)
-    stream = BytesIO()
-    book.save(stream)
-    return stream.getvalue()
+    return workbooks.template(COLUMNS)
 
 
 def read_sheet(raw):
-    try:
-        with ZipFile(BytesIO(raw)) as archive:
-            if len(archive.infolist()) > 100 or sum(i.file_size for i in archive.infolist()) > 8_000_000:
-                raise ValueError()
-        book = load_workbook(BytesIO(raw), read_only=True, keep_links=False)
-        try:
-            if len(book.sheetnames) != 1 or len(book.worksheets) != 1:
-                raise ValueError()
-            sheet = book.worksheets[0]
-            sheet.reset_dimensions()
-            rows = sheet.iter_rows()
-            if tuple(cell.value for cell in next(rows)) != COLUMNS:
-                raise ValueError()
-            entries, errors = {}, {}
-            for index, row in enumerate(rows, 2):
-                if index > 2001:
-                    raise ValueError()
-                if len(row) != 6:
-                    errors[index] = "请按模板填写六列"
-                    continue
-                invalid = [COLUMNS[i] for i, cell in enumerate(row)
-                           if cell.data_type in ("f", "e", "b") or isinstance(cell.value, bool)]
-                if invalid:
-                    errors[index] = "、".join(invalid) + "不能使用公式、错误值或布尔值"
-                    continue
-                fields = dict(zip(Entry.model_fields, (cell.value for cell in row), strict=True))
-                day = fields["day"]
-                if isinstance(day, datetime):
-                    fields["day"] = day.date()
-                elif not isinstance(day, date) and not (
-                    isinstance(day, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day)
-                ):
-                    errors[index] = "日期应为 YYYY-MM-DD"
-                    continue
-                try:
-                    entries[index] = Entry.model_validate(fields)
-                except ValidationError as exc:
-                    names = dict(zip(Entry.model_fields, COLUMNS, strict=True))
-                    errors[index] = "、".join(names[e["loc"][0]] for e in exc.errors()) + "格式或范围不符"
-            if not entries and not errors:
-                raise ValueError()
-            return entries, errors
-        finally:
-            book.close()
-    except Exception as error:
-        raise DomainError(422, "INVALID_XLSX", "请使用单页原始表头，填写 1 至 2000 行。") from error
+    return workbooks.read_sheet(raw, COLUMNS, Entry, 2000)
 
 
 def process(conn, actor, sheet, raw, *, preview, expected):

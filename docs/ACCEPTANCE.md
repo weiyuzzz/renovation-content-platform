@@ -112,3 +112,11 @@ V1.2 · tests/test_growth.py 使用两个成片验证首末触、手机号去重
 1. 空库执行 `python -m alembic upgrade head` 及 `python -m alembic current --check-heads`。降到 20261211_material_tags 后重新升级，两次均为 20261215_growth_ledger。
 2. 临时测试驱动将 test_growth 的初始化指向本机独立测试库，复用 test_account_draft_to_dashboard_and_rebind、test_spend_preview_revalidation_and_ledger、test_assignment_search_and_history 的断言，通过。仅上述场景在 MySQL 实测。
 3. 用 `mysqldump --single-transaction --no-tablespaces --set-gtid-purged=OFF` 逻辑导出并恢复到另一个空测试库，清除恢复库会话。核对消耗 2 行共 5.01 元，使用同一演练密钥解密客资档案和 2 条跟进快照成功，恢复库会话为空。实例已停止。此演练未涉及生产库、对象卷或生产备份密钥。
+
+## 2026-12-14 · V2 G07–G09
+
+- backend 下 `python -m pytest -q` 通过 84 项。新增 8 项覆盖同来源重放与冲突、文件及客资变化、错误行、权限、一次性脱敏导出、并发重复提交、漏斗跨期、预警精度及签约回查。500 行同一号码写入 1 人和 500 个触点，重放跳过 500 行，501 行拒绝。
+- `python -m pytest -qs tests/volume_rehearsal.py` 专项通过。31 天 310 条消耗，10 万合成客资。SQLite TestClient 五次中位数为首屏 37.5 ms、阶段筛选 30.4 ms、筛选第 2400 页 163.1 ms、末触归因 429.4 ms。没有真实网络和持续并发负载。
+- frontend 下 `npm ci`、`npm run build` 通过。独立账号及 Mock 分别连接全新演练目录，执行 `node scripts/smoke.mjs` 和相应的 `node frontend/tests/account.mjs`、`node frontend/tests/workspace.mjs`。Chromium 通过，390 px 视口覆盖客资合并、二次确认下载、日成本提示、漏斗及脚本成交查询。未测真机微信及企微。
+- 本机临时 MySQL 8.4.13 实例分别执行 `python -m alembic upgrade head`、`python -m alembic current --check-heads`、`python -m alembic downgrade 20261211_material_tags` 和再次升级核对。独立库通过同群签约、导入重放、脚本回查和导出。使用同一操盘手的两个独立会话并发提交同一预检文件以及同一导出票据，两组分别得到一次 200 和一次 409。
+- 同实例 mysqldump 单事务恢复到空库，清空恢复库会话，核对加密档案、1 条跟进快照、4 条来源映射和 2 行消耗合计 5.01 元。以上均为合成样本，未访问生产库、广告账号或甲方真实数据。

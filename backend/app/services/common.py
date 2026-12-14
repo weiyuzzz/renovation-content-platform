@@ -43,14 +43,14 @@ def payload_hash(data: dict) -> str:
     return sha256(text.encode()).hexdigest()
 
 
-def add(connection, table, actor, **values):
-    key = str(uuid4())
+def add(connection, table, actor, *, record_id=None, **values):
+    key = record_id or str(uuid4())
     connection.execute(insert(table).values(id=key, seed_namespace=actor.seed_namespace, **values))
     return key
 
 
-def audit(connection, actor, action, object_type, object_id, *, ip_id=None, before=None, after=None):
-    add(connection, db.audit, actor, actor_id=actor.id, ip_id=ip_id,
+def audit(connection, actor, action, object_type, object_id, *, ip_id=None, before=None, after=None, event_id=None):
+    add(connection, db.audit, actor, record_id=event_id, actor_id=actor.id, ip_id=ip_id,
         action=action, object_type=object_type, object_id=object_id, outcome="success",
         before_json=before, after_json=after, request_id=str(uuid4()))
 

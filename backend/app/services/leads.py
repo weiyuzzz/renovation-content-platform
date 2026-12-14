@@ -28,12 +28,15 @@ class Assignment(Input):
     revision: int = Field(ge=1)
 
 
-class Contact(PhoneSearch):
+class ContactFields(PhoneSearch):
     name: str = Field(min_length=1, max_length=60)
     estate: str = Field(max_length=120, default="")
     craft: str = Field(max_length=120, default="")
     source: Literal["视频", "直播", "私信", "表单"]
     day: date
+
+
+class Contact(ContactFields):
     video_id: UUID | None = None
     campaign_id: UUID | None = None
 
@@ -137,6 +140,11 @@ def assign(conn, actor, key, body):
 
 
 def capture(conn, actor, body, vault):
+    result, _ = capture_touch(conn, actor, body, vault)
+    return result
+
+
+def capture_touch(conn, actor, body, vault):
     require(actor, "lead_staff")
     if (body.video_id is None) == (body.campaign_id is None) or body.day.year < 1000:
         raise DomainError(422, "SOURCE", "请选择一个有效的成片或投放计划，并填写日期。")
@@ -165,7 +173,7 @@ def capture(conn, actor, body, vault):
     touch = add(conn, db.touch, actor, lead_id=key, video_id=video_id, campaign_id=campaign_id,
                 day=body.day, source=body.source, sequence=revision)
     audit(conn, actor, "lead.touch", "sales_lead", key, after={"touch_id": touch, "merged": bool(row)})
-    return {"id": key, "merged": bool(row), "revision": revision}
+    return {"id": key, "merged": bool(row), "revision": revision}, touch
 
 
 def follow(conn, actor, key, body, vault):
@@ -202,6 +210,10 @@ def history(conn, actor, vault, key, page):
                 more=len(rows) > 20)
 
 
+def masked_phone(phone):
+    return phone[:3] + "****" + phone[-4:]
+
+
 def listing(conn, actor, vault, stage, page, phone=None, valid=None):
     require(actor, "lead_staff")
     table, touch = db.lead, db.touch
@@ -222,7 +234,7 @@ def listing(conn, actor, vault, stage, page, phone=None, valid=None):
     items = []
     for row in rows[:20]:
         data = vault.open(row["details"])
-        data["phone"] = data["phone"][:3] + "****" + data["phone"][-4:]
+        data["phone"] = masked_phone(data["phone"])
         items.append(dict(data, id=row["id"], revision=row["revision"], stage=row["stage"], valid=row["valid"],
                           assignee_id=row["assignee_id"], signed_on=row["signed_on"], touches=grouped[row["id"]]))
     options = [dict(r) for r in conn.execute(staff_options(actor)).mappings()] if "operator" in actor.roles else []
@@ -232,22 +244,49 @@ def listing(conn, actor, vault, stage, page, phone=None, valid=None):
 Dimension = Literal["video", "ip", "account", "campaign"]
 
 
-def attribution(conn, actor, start, end, model, dimension="video"):
-    require(actor, "owner")
-    check_range(start, end)
-    lead, touch, spend, campaign = db.lead, db.touch, db.spend, db.campaign
+def ranked_sources(actor, end, model):
+    lead, touch = db.lead, db.touch
     # Choose the first/last known source as of the period end, before filtering by cohort.
     order = (touch.c.day, touch.c.sequence)
     if model == "last":
         order = tuple(c.desc() for c in order)
-    ranked = select(touch.c.lead_id, touch.c.video_id, touch.c.campaign_id, touch.c.day,
+    return select(touch.c.lead_id, touch.c.video_id, touch.c.campaign_id, touch.c.day,
                     func.row_number().over(partition_by=touch.c.lead_id, order_by=order).label("pos")).join(
         lead, lead.c.id == touch.c.lead_id,
     ).where(
-        touch.c.seed_namespace == actor.seed_namespace, touch.c.day <= end,
+        touch.c.seed_namespace == actor.seed_namespace, lead.c.seed_namespace == actor.seed_namespace,
+        touch.c.day <= end,
         lead.c.signed_on.is_(None) | ((touch.c.day <= lead.c.signed_on) &
                                      (touch.c.sequence <= lead.c.signed_revision)),
     ).subquery()
+
+
+def script_deals(conn, actor, script_id, model, page):
+    actor.require_operator()
+    ranked = ranked_sources(actor, date.max, model)
+    lead, v, p, version, c = db.lead, db.video, db.plan, db.version, db.campaign
+    # Rank across all scripts before narrowing to this one. Never join every plan for a video.
+    query = select(
+        version.c.version_no, version.c.title, v.c.id.label("video_id"), c.c.name.label("plan"),
+        ranked.c.day, lead.c.signed_on, lead.c.id.label("lead_id"),
+    ).select_from(ranked.join(lead, lead.c.id == ranked.c.lead_id)
+                  .join(v, v.c.id == ranked.c.video_id).join(p, p.c.id == v.c.plan_id)
+                  .join(version, version.c.id == p.c.version_id)
+                  .outerjoin(c, (c.c.id == ranked.c.campaign_id) & (c.c.seed_namespace == actor.seed_namespace))
+                  ).where(
+        ranked.c.pos == 1, lead.c.signed_on.is_not(None), version.c.script_id == script_id,
+        v.c.seed_namespace == actor.seed_namespace, p.c.seed_namespace == actor.seed_namespace,
+        version.c.seed_namespace == actor.seed_namespace,
+    ).order_by(lead.c.signed_on.desc(), lead.c.id).offset((page - 1) * 20).limit(21)
+    rows = conn.execute(query).mappings().all()
+    return dict(items=[dict(row) for row in rows[:20]], more=len(rows) > 20)
+
+
+def attribution(conn, actor, start, end, model, dimension="video"):
+    require(actor, "owner")
+    check_range(start, end)
+    lead, spend, campaign = db.lead, db.spend, db.campaign
+    ranked = ranked_sources(actor, end, model)
     groups = {}
     v, p = db.video, db.plan
     catalog = {key: {"video": key, "account": account, "ip": ip} for key, account, ip in conn.execute(
@@ -265,15 +304,18 @@ def attribution(conn, actor, start, end, model, dimension="video"):
     in_period = ranked.c.day >= start
     signed = lead.c.signed_on.between(start, end)
     # Aggregate only after ranking. A contact linked to several plans counts once.
+    converted = 0
     aggregates = select(
         ranked.c.video_id, ranked.c.campaign_id,
         func.sum(case((in_period, 1), else_=0)),
         func.sum(case((in_period & lead.c.valid, 1), else_=0)),
         func.sum(case((signed, 1), else_=0)),
+        func.sum(case((in_period & signed & lead.c.valid, 1), else_=0)),
     ).join(lead, lead.c.id == ranked.c.lead_id).where(
         ranked.c.pos == 1, lead.c.seed_namespace == actor.seed_namespace, in_period | signed,
     ).group_by(ranked.c.video_id, ranked.c.campaign_id)
-    for video, plan, count, valid, deals in conn.execute(aggregates):
+    for video, plan, count, valid, deals, same_cohort in conn.execute(aggregates):
+        converted += int(same_cohort)
         group = stats(video, plan)
         group["count"] += int(count)
         group["valid"] += int(valid)
@@ -291,7 +333,10 @@ def attribution(conn, actor, start, end, model, dimension="video"):
         if "owner" in actor.roles:
             group["acquisition_cost"] = ratio(group["cost"], group["deals"])
         group["cost"] = str(group["cost"])
-    return {"items": items, "total": total}
+    funnel = dict(contacts=total["count"], valid=total["valid"], signed=converted,
+                  valid_percent=ratio(total["valid"] * 100, total["count"]),
+                  signed_percent=ratio(converted * 100, total["valid"]))
+    return {"items": items, "total": total, "funnel": funnel}
 
 
 def phone(conn, actor, key, vault):

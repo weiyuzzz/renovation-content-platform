@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { ApiError, errorMessage, request, write, type Session } from '../api/workspace'
+import LeadImport from "./LeadImport.vue"
+import { download, ApiError, errorMessage, request, write, type Session } from '../api/workspace'
 
 type Touch = { day:string; source:string; video_id:string; campaign_id:string|null }
 type Lead = { assignee_id:string|null; id:string; name:string; phone:string; estate:string; craft:string; revision:number; touches:Touch[];
@@ -33,7 +34,7 @@ function displayTime(value:string) {
 }
 const page = ref(1)
 const leads = ref<{items:Lead[]; more:boolean; staff:{id:string;display_name:string}[]}>()
-const summary = ref<{items:Metrics[]; total:Metrics}>()
+const summary = ref<{items:Metrics[]; total:Metrics; funnel:{contacts:number; valid:number; signed:number; valid_percent:string|null; signed_percent:string|null}}>()
 const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
 const blank = () => ({ name:'', phone:'', estate:'', craft:'', source:'视频', ref:'', day:today })
 const contact = ref(blank())
@@ -71,7 +72,31 @@ function filter() {
   filterPhone.value = search.value
   void run()
 }
+const selected = ref<string[]>([])
+const confirmation = ref<{count:number; ticket:string}>()
+watch(selected, () => { confirmation.value = undefined })
+async function prepareExport() {
+  confirmation.value = await request('/growth/leads/export/preview', write('POST', {ids:selected.value}, csrf))
+}
+async function exportFile() {
+  const ticket = confirmation.value?.ticket
+  confirmation.value = undefined
+  const blob = await download('/growth/leads/export', write('POST', {ids:selected.value, ticket, confirmed:true}, csrf))
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(blob)
+  link.download = 'masked-leads.xlsx'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000)
+  selected.value = []
+  notice.value = '已生成脱敏工作簿并记录审计。'
+}
+function imported() {
+  stage.value = valid.value = search.value = ''
+  filter()
+}
 async function load() {
+  selected.value = []
+  confirmation.value = undefined
   if (analyse) summary.value = await request('/growth/attribution' + props.period + '&model=' + model.value + '&dimension=' + dimension.value)
   if (edit) {
     const query = new URLSearchParams()
@@ -146,6 +171,13 @@ watch(() => props.generation, () => run(), {immediate:true})
         <div><dt>签约单数</dt><dd>{{ summary.total.deals }}</dd></div>
         <div v-if="roles.owner"><dt>真实获客成本</dt><dd>{{ money(summary.total.acquisition_cost) }}</dd></div>
       </dl>
+      <h3>转化漏斗</h3>
+      <p class="page-description">仅跟踪所选触点在周期内的客户，按当前有效状态核对。跨期客资签约计入上方签约单数。</p>
+      <ol class="conversion">
+        <li>去重接触 <strong>{{ summary.funnel.contacts }}</strong></li>
+        <li>有效 <strong>{{ summary.funnel.valid }}</strong> · 接触转有效 {{ summary.funnel.valid_percent ? summary.funnel.valid_percent+'%' : '—' }}</li>
+        <li>同期签约 <strong>{{ summary.funnel.signed }}</strong> · 有效转签约 {{ summary.funnel.signed_percent ? summary.funnel.signed_percent+'%' : '—' }}</li>
+      </ol>
       <article v-for="r in summary.items" :key="r.video_id || r.account_id || r.ip_id || r.campaign_id || 'unbound'">
         <strong>{{ label(r) }}</strong>
         <p>消耗 {{ money(r.cost) }}　有效 {{ r.valid }} / {{ r.count }}　有效线索成本 {{ money(r.lead_cost) }}　签约 {{ r.deals }}<span v-if="roles.owner">　真实获客成本 {{ money(r.acquisition_cost) }}</span></p>
@@ -169,6 +201,7 @@ watch(() => props.generation, () => run(), {immediate:true})
       <label>接触日期<input v-model="contact.day" type="date" required></label>
       <button class="button primary" :disabled="busy">登记客资</button>
     </form>
+    <LeadImport :csrf="csrf" @imported="imported" @session-expired="emit('sessionExpired')" />
     <h2>跟进台账</h2>
     <form class="growth-form" @submit.prevent="filter">
       <label>手机号精确查找<input v-model.trim="search" type="tel" maxlength="11" autocomplete="off" pattern="1[3-9][0-9]{9}" placeholder="完整手机号"></label>
@@ -180,7 +213,16 @@ watch(() => props.generation, () => run(), {immediate:true})
       <button type="button" class="button secondary" :disabled="busy" @click="stage=valid=search='';filter()">清空筛选</button>
     </form>
     <p v-if="!leads?.items.length">没有匹配的客资。</p>
+    <div v-if="roles.operator && leads?.items.length">
+      <button class="button secondary" :disabled="busy || !selected.length" @click="run(prepareExport,false)">导出本页所选（{{ selected.length }}）</button>
+      <div v-if="confirmation" role="group" aria-label="导出确认">
+        <p>即将下载 {{ confirmation.count }} 条客资，仅含脱敏手机号、阶段和有效性。此次导出将留痕，请在 5 分钟内确认。</p>
+        <button class="button primary" :disabled="busy" @click="run(exportFile,false)">确认脱敏导出</button>
+        <button class="button secondary" :disabled="busy" @click="confirmation=undefined">取消导出</button>
+      </div>
+    </div>
     <article v-for="l in leads?.items" :key="l.id">
+      <label v-if="roles.operator" class="export-pick"><input type="checkbox" :value="l.id" v-model="selected" :disabled="busy"> 选入导出</label>
       <strong>{{ l.name }} · {{ revealed?.id === l.id ? revealed.phone : l.phone }} · {{ l.stage }}</strong>
       <button v-if="revealed?.id !== l.id" class="button subtle" :disabled="busy" @click="run(() => showPhone(l),false)">查看号码（留痕）</button>
       <button v-else class="button subtle" @click="revealed=undefined">隐藏</button>
@@ -201,6 +243,7 @@ watch(() => props.generation, () => run(), {immediate:true})
         <p v-for="(t,i) in l.touches" :key="i">{{ t.day }} · {{ t.source }} · {{ plans.find(p => p.id === t.campaign_id)?.name }} {{ videos.get(t.video_id) }}
           <a v-if="roles.operator || roles.owner" :href="'/scripts/' + scripts.get(t.video_id)">查看关联脚本</a></p>
       </details>
+      <p v-if="l.signed_on && roles.operator">客资编号 {{ l.id }}</p>
       <p v-if="l.signed_on">签约 {{ l.signed_on }} · {{ money(l.amount) }} · 设计师 {{ l.designer }}</p>
       <button class="button secondary" :disabled="busy" @click="history?.id===l.id ? history=undefined : run(() => showHistory(l.id,1),false)">
         {{ history?.id===l.id ? '收起历史' : '跟进历史' }}
@@ -235,3 +278,9 @@ watch(() => props.generation, () => run(), {immediate:true})
     <button class="button secondary" :disabled="busy || !leads?.more" @click="page++;history=editor=assignment=undefined;run()">下一页</button>
   </section>
 </template>
+
+<style scoped>
+.conversion {display:flex; flex-wrap:wrap; gap:8px; padding:0; list-style:none}
+.conversion li {flex:1 1 180px; padding:12px; border-left:3px solid #577995; background:#edf4f8; font-size:14px}
+.export-pick {display:inline-flex; align-items:center; min-height:44px; gap:6px; margin-right:10px}
+</style>

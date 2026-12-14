@@ -130,7 +130,7 @@ def totals():
     return dict(cost=Decimal("0.00"), impressions=0, clicks=0, forms=0)
 
 
-def report(conn, actor, start, end):
+def report(conn, actor, start, end, form_limit=None):
     require(actor, "owner", "advertiser", "lead_staff")
     check_range(start, end)
     videos, plans = catalog(conn, actor)
@@ -139,6 +139,7 @@ def report(conn, actor, start, end):
     parents = {v["id"]: v for v in videos}
     indexed = {p["id"]: p for p in plans}
     accounts = defaultdict(totals)
+    days = defaultdict(totals)
     total = totals()
     for p in plans:
         p["can_edit"] = "operator" in actor.roles or (
@@ -153,7 +154,7 @@ def report(conn, actor, start, end):
     )).mappings():
         plan = indexed[row["campaign_id"]]
         account = parents[plan["video_id"]]["platform_account_id"]
-        for group in (plan, accounts[(row["day"], account)], total):
+        for group in (plan, accounts[(row["day"], account)], days[row["day"]], total):
             for field in total:
                 group[field] += row[field]
     daily = [dict(day=day, account_id=account, **stats) for (day, account), stats in sorted(accounts.items())]
@@ -162,4 +163,15 @@ def report(conn, actor, start, end):
         item["cost"] = str(item["cost"])
         if "budget" in item:
             item["budget"] = str(item["budget"])
-    return dict(videos=videos, plans=plans, daily=daily, total=total)
+    trend = []
+    for offset in range((end - start).days + 1):
+        day = start + timedelta(days=offset)
+        if day not in days:
+            trend.append(dict(day=day, cost=None, forms=None, form_cost=None, alert=None))
+            continue
+        cost, forms = days[day]["cost"], days[day]["forms"]
+        # Compare the exact ratio before rounding for display.
+        alert = cost > form_limit * forms if forms and form_limit is not None else None
+        trend.append(dict(day=day, cost=str(cost), forms=forms, form_cost=ratio(cost, forms), alert=alert))
+    return dict(videos=videos, plans=plans, daily=daily, total=total, trend=trend,
+                form_limit=str(form_limit) if form_limit is not None else None)

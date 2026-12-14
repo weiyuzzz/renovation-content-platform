@@ -4,7 +4,8 @@ import { channels, contentApi, fields, risks, states, type Channel, type Command
 import ScriptMaterials from './ScriptMaterials.vue'
 import type { MaterialReference } from '../api/materials'
 import { chinaTime } from '../api/operations'
-import { ApiError, errorMessage, request, type Session } from '../api/workspace'
+import ScriptDeals from "./ScriptDeals.vue"
+import { growthEnabled, ApiError, errorMessage, request, type Session } from '../api/workspace'
 
 const props = defineProps<{ session: Session; scriptId?: string }>()
 const emit = defineEmits<{ sessionExpired: [] }>()
@@ -246,6 +247,8 @@ onMounted(load)
            :href="'/schedule?date=' + encodeURIComponent(model.plan.scheduled_at)">查看排期</a>
       </div>
     </header>
+    <ScriptDeals v-if="growthEnabled && model && session.user.roles.operator"
+      :key="model.id" :script-id="model.id" @session-expired="emit('sessionExpired')" />
     <p v-if="loading" class="inline-message" role="status">正在读取脚本…</p>
     <p v-if="error" class="inline-message error editor-feedback" role="alert">{{ error }} <a v-if="displayScan?.matches.length" href="#compliance-scan">查看命中项</a></p>
     <p v-if="notice" class="inline-message success editor-feedback" role="status">{{ notice }}</p>

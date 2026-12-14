@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SpendTrend, { type Point } from "./SpendTrend.vue"
 import SpendLedger from "./SpendLedger.vue"
 import LeadWorkspace from "./LeadWorkspace.vue"
 import { computed, ref, onMounted } from 'vue'
@@ -12,6 +13,7 @@ const csrf = props.session.csrf_token
 const date = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
 const start = ref(date.slice(0, 8) + '01')
 const end = ref(date)
+const limit = ref('')
 const busy = ref(false)
 const error = ref('')
 const message = ref('')
@@ -21,7 +23,7 @@ const money = (value: string | null) => value == null ? '—' : '¥' + value
 type Stats = { cost:string; forms:number; form_cost:string|null; impressions:number; clicks:number }
 type Video = { ip_name:string; ip_id:string; script_id:string; version_no:number; id:string; title:string; request_id:string|null; handle:string; platform_account_id:string }
 type Plan = Stats & { status:keyof typeof statuses; revision:number; can_edit:boolean; id:string; name:string; platform:string; video_id:string; budget:string; area:string; starts:string; ends:string }
-type Report = { videos:Video[]; plans:Plan[]; total?:Stats; daily:(Stats & { day:string; account_id:string })[] }
+type Report = { trend:Point[]; form_limit:string|null; videos:Video[]; plans:Plan[]; total?:Stats; daily:(Stats & { day:string; account_id:string })[] }
 const data = ref<Report>()
 const plan = ref({ name:'', area:'', budget:'', platform:'抖音本地推', video_id:'', starts:date, ends:date })
 const pending = computed(() => data.value?.videos.filter(v => v.request_id && !data.value?.plans.some(p => p.video_id === v.id)) ?? [])
@@ -36,7 +38,8 @@ const applied = ref('')
 async function refresh() {
   const query = '?start=' + start.value + '&end=' + end.value
   const label = start.value + ' 至 ' + end.value
-  data.value = await request<Report>('/growth/campaigns' + query)
+  const threshold = limit.value ? '&form_limit=' + encodeURIComponent(limit.value) : ''
+  data.value = await request<Report>('/growth/campaigns' + query + threshold)
   period.value = label
   applied.value = query
   generation.value++
@@ -75,6 +78,7 @@ onMounted(() => run())
     <form class="directory-surface growth-form" @submit.prevent="run()">
       <label>统计开始<input type="date" v-model="start" required></label>
       <label>统计结束<input type="date" v-model="end" :min="start" required></label>
+      <label v-if="roles.operator || roles.owner || roles.advertiser">表单成本上限（元）<input v-model="limit" type="number" step="0.01" min="0.01" placeholder="选填，仅试算"></label>
       <button class="button primary" :disabled="busy">查询</button>
     </form>
     <p v-if="message" class="inline-message success" role="status">{{ message }}</p>
@@ -87,6 +91,7 @@ onMounted(() => run())
           <div><dt>表单</dt><dd>{{ data.total.forms }}</dd></div>
           <div><dt>表单成本</dt><dd>{{ money(data.total.form_cost) }}</dd></div>
         </dl>
+        <SpendTrend :points="data.trend" :limit="data.form_limit" />
       </section>
       <LeadWorkspace v-if="roles.operator || roles.owner || roles.lead_staff" :session="session" :period="applied" :generation="generation" :videos="videos" :accounts="accounts" :ips="ips" :scripts="scripts" :plans="data.plans" @session-expired="emit('sessionExpired')" />
       <section v-if="canPlan" class="directory-surface dashboard-panel">

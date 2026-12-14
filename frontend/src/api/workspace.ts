@@ -61,14 +61,13 @@ export class ApiError extends Error {
   }
 }
 
-export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+async function send(path: string, options: RequestInit): Promise<Response> {
   const response = await fetch(base + path, {
     ...options,
     headers: { Accept: 'application/json', ...options.headers },
     signal: options.signal ?? AbortSignal.timeout(10000),
     cache: 'no-store',
   })
-  if (response.status === 204) return undefined as T
   if (!response.ok) {
     const payload = await response.json().catch(() => null)
     const message = typeof payload?.error?.message === 'string'
@@ -78,6 +77,16 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
         : '请求失败，请稍后重试。'
     throw new ApiError(response.status, message, payload)
   }
+  return response
+}
+
+export async function download(path: string, options: RequestInit): Promise<Blob> {
+  return (await send(path, options)).blob()
+}
+
+export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const response = await send(path, options)
+  if (response.status === 204) return undefined as T
   return await response.json() as T
 }
 
