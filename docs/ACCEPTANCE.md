@@ -103,4 +103,12 @@ V1.2 · tests/test_growth.py 使用两个成片验证首末触、手机号去重
 - 本批 backend 下 python -m pytest -q 76 项通过，含测试文件 test_growth.py 的 9 项。覆盖预检无写入、行号和公式、重复及并发导入、计划修订和缩期保护、分配撤回、脱敏搜索、历史加密、四维归因、签约后倒填以及已有数据降级再升级。
 - python -m pytest -qs tests/volume_rehearsal.py 通过。10 个计划 31 天合计 310 行，17053.10 元、1705 张表单。10 万合成客资，TestClient 串行 5 次中位数为列表首页 49.5 ms、阶段筛选 28.1 ms、筛选第 2400 页 164.5 ms、末触归因 426.8 ms。无网络、真机或并发结论。
 - frontend 下 npm ci、npm run build 通过。根目录 node scripts/smoke.mjs、node frontend/tests/workspace.mjs 和 node frontend/tests/account.mjs 均通过。双模式隔离，独立账号的 390 px 视口演练签约、历史、手机号查找、暂停、预检确认、明细和按计划归因。30.12 元、4 表单、1 有效线索对应 7.53 元和 30.12 元。操盘手页面无真实获客成本。
-- SQLite 备份恢复后校验外键、完整性、8 张表和两类密文解密。Alembic MySQL 离线升级与本批降级 SQL 生成通过。默认及 assets+queue Compose 配置解析通过。本机两个 Compose 脚本在构建 FFmpeg 依赖时因磁盘不足失败，另起 MySQL 服务未就绪。实际 MySQL 迁移和 MinIO 容器恢复以本提交 GitHub Actions 为准。
+- SQLite 备份恢复后校验外键、完整性、8 张表和两类密文解密。Alembic MySQL 离线升级与本批降级 SQL 生成通过。默认及 assets+queue Compose 配置解析通过。本机两个 Compose 脚本在构建 FFmpeg 依赖时因磁盘不足失败，另起 MySQL 容器未就绪。MinIO 和完整 Compose 恢复仍待验证。
+
+### 7923c34 · MySQL 8.4.13 补验
+
+从 mysql:8.4 镜像提取程序，在 Linux 本机的独立临时目录初始化，仅监听回环地址。使用 testing 配置、随机凭据、独立加密密钥与合成资料。以下均在此临时实例完成。
+
+1. 空库执行 `python -m alembic upgrade head` 及 `python -m alembic current --check-heads`。降到 20261211_material_tags 后重新升级，两次均为 20261215_growth_ledger。
+2. 临时测试驱动将 test_growth 的初始化指向本机独立测试库，复用 test_account_draft_to_dashboard_and_rebind、test_spend_preview_revalidation_and_ledger、test_assignment_search_and_history 的断言，通过。仅上述场景在 MySQL 实测。
+3. 用 `mysqldump --single-transaction --no-tablespaces --set-gtid-purged=OFF` 逻辑导出并恢复到另一个空测试库，清除恢复库会话。核对消耗 2 行共 5.01 元，使用同一演练密钥解密客资档案和 2 条跟进快照成功，恢复库会话为空。实例已停止。此演练未涉及生产库、对象卷或生产备份密钥。
