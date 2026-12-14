@@ -20,6 +20,11 @@ def create_app(settings: Settings | None = None, *, preview_database: URL | None
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        config.validate_startup(preview_database=preview_database)
+        if mock_data_allowed(config) and config.minio_endpoint:
+            from app.core.object_store import ObjectStore
+
+            app.state.object_store = ObjectStore(config)
         url = (preview_database or config.database_url) if config.check_database else None
         engine = make_engine(url) if url is not None else None
         app.state.engine = engine
@@ -73,9 +78,6 @@ def create_app(settings: Settings | None = None, *, preview_database: URL | None
         api.include_router(content_router, prefix="/api/v1")
         api.include_router(material_router, prefix="/api/v1")
         api.include_router(multipart_router, prefix="/api/v1")
-        if config.minio_endpoint:
-            from app.core.object_store import ObjectStore
-            api.state.object_store = ObjectStore(config)
     return api
 
 

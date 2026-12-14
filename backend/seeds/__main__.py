@@ -22,7 +22,7 @@ def main() -> None:
     settings = Settings()
     try:
         require_mock_data(settings)
-    except PermissionError as error:
+    except (PermissionError, RuntimeError) as error:
         parser.exit(2, f"{error}\n")
     url = settings.database_url
     if url is None:

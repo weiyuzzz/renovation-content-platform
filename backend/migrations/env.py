@@ -17,7 +17,9 @@ def run_migrations() -> None:
         migrate_connection(connection)
         return
 
-    url = Settings().database_url
+    settings = Settings()
+    settings.validate_startup()
+    url = settings.database_url
     if url is None:
         raise RuntimeError("Set APP_DB_HOST, APP_DB_USER, APP_DB_PASSWORD and APP_DB_NAME.")
 

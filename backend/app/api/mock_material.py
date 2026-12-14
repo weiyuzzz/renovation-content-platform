@@ -26,7 +26,7 @@ router = APIRouter(prefix="/mock/workspace/materials", tags=["Mock materials"])
 
 
 def storage(request):
-    directory = request.app.state.settings.mock_material_directory
+    directory = request.app.state.settings.mock_media_path
     if directory is None:
         raise DomainError(503, "MEDIA_STORAGE_UNAVAILABLE", "开发素材目录尚未配置。")
     return directory.resolve()

@@ -1,6 +1,6 @@
 from sqlalchemy import delete, func, insert, select
 
-from app.core.seed_policy import DATASET, require_mock_data
+from app.core.seed_policy import DATASET, require_seed_target
 from app.persistence import tables
 from seeds.dataset import build_rows
 
@@ -16,7 +16,7 @@ def dataset_counts(connection):
 
 
 def initialize(settings, engine, *, reset=False):
-    require_mock_data(settings)
+    require_seed_target(settings, engine)
     with engine.begin() as connection:
         marker = connection.scalar(
             select(tables.seed_dataset.c.name).where(tables.seed_dataset.c.name == DATASET).with_for_update()
