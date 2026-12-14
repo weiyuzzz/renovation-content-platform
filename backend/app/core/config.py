@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     db_name: str | None = None
     mock_material_directory: Path | None = None
     ffmpeg_binary: str = "ffmpeg"
+    dashboard_alert_threshold_pct: int = Field(default=30, ge=1, le=100)
+    dashboard_breakout_min_samples: int = Field(default=3, ge=1)
+    dashboard_breakout_multiplier: int = Field(default=3, ge=1)
     minio_endpoint: str = ""
     minio_access_key: SecretStr | None = None
     minio_secret_key: SecretStr | None = None

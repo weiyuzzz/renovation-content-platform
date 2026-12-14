@@ -3,7 +3,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from sqlalchemy import or_, select
 
 from app.persistence import tables as db
-from app.services import scripting
+from app.services import dashboard_metrics, scripting
 from app.services.common import DomainError, utc_naive
 
 BEIJING = timezone(timedelta(hours=8))
@@ -47,7 +47,7 @@ def capacity_week(start, end, today, week_start, profiles, counts):
     }
 
 
-def dashboard(connection, actor, start: date, end: date, ip_id: str | None):
+def dashboard(connection, actor, start: date, end: date, ip_id: str | None, *, trial_rules: dashboard_metrics.TrialRules):
     if not 0 <= (end - start).days < 92 or start == date.min or end > date.max - 6 * DAY:
         raise DomainError(422, "INVALID_RANGE", "请选择起止顺序正确且不超过 92 天的日期范围。")
     start_at = utc_naive(datetime.combine(start, time.min, BEIJING))
@@ -125,7 +125,8 @@ def dashboard(connection, actor, start: date, end: date, ip_id: str | None):
 
     totals = {day: sum(row["views"][day] for row in comparison.values()) for day in MILESTONES}
     recorded = {day: sum(row["recorded"][day] for row in comparison.values()) for day in MILESTONES}
-    today = datetime.now(BEIJING).date()
+    now = datetime.now(BEIJING)
+    today = now.date()
     first_week = monday(start)
     capacity = [
         capacity_week(start, end, today, first_week + offset * 7 * DAY, selected, weekly_counts)
@@ -146,4 +147,7 @@ def dashboard(connection, actor, start: date, end: date, ip_id: str | None):
             for row in comparison.values()
         ],
         "capacity": capacity,
+        "trial_metrics": dashboard_metrics.trial_metrics(
+            connection, actor, start, end, start_at, stop_at, selected, utc_naive(now), trial_rules,
+        ),
     }

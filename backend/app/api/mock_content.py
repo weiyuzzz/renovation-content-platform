@@ -14,6 +14,7 @@ from app.contracts.script import DraftUpdate, ScanRequest, Scope, ScriptCommand,
 from app.external.douyin import PlaybackEntry, PublicationEntry
 from app.persistence import tables as db
 from app.services import analytics, scripting
+from app.services.dashboard_metrics import TrialRules
 from app.services.common import DomainError, utc_naive
 from app.services.publication import record_playback, register, reschedule, schedule
 
@@ -213,5 +214,13 @@ def save_playback(video_id: UUID, milestone: int, body: PlaybackEntry, request: 
 
 @router.get("/dashboard")
 def dashboard(request: Request, start: date, end: date, ip_id: UUID | None = None):
+    settings = request.app.state.settings
     with content_session(request) as (connection, actor):
-        return analytics.dashboard(connection, actor, start, end, str(ip_id) if ip_id else None)
+        return analytics.dashboard(
+            connection, actor, start, end, str(ip_id) if ip_id else None,
+            trial_rules=TrialRules(
+                settings.dashboard_alert_threshold_pct,
+                settings.dashboard_breakout_min_samples,
+                settings.dashboard_breakout_multiplier,
+            ),
+        )

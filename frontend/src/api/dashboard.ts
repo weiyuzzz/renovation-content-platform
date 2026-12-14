@@ -48,6 +48,7 @@ export interface Dashboard {
   pending_reviews: ScriptRow[]
   comparison: { ip_id: string; ip_name: string; planned: number; published: number; playback: PlaybackTotal[] }[]
   capacity: { start: string; end: string; complete: boolean; rows: CapacityRow[] }[]
+  trial_metrics: TrialMetrics
 }
 
 export const milestoneNames: Record<Milestone, string> = { 1: '首日', 3: '三日', 7: '七日' }
@@ -57,4 +58,51 @@ export function readDashboard(start: string, end: string, ip: string, signal: Ab
   const query = new URLSearchParams({ start, end })
   if (ip) query.set('ip_id', ip)
   return request<Dashboard>('/dashboard?' + query, { signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]) })
+}
+
+export interface TrialCoverage {
+  published: number
+  recorded: number
+  average: string | null
+  sources: string[]
+  plan_ids: string[]
+}
+
+interface BreakoutDecision {
+  plan_id: string
+  views: string | null
+  baseline_samples: number
+  baseline_median: string | null
+  is_breakout: boolean | null
+}
+
+type ChangeStatus = 'comparable' | 'incomplete' | 'no_baseline' | 'zero_baseline' | 'increase' | 'decrease'
+
+interface DailyChange {
+  date: string
+  current_plan_ids: string[]
+  previous_plan_ids: string[]
+  changes: {
+    metric: 'published' | 'views'
+    status: ChangeStatus
+    change_pct: string | null
+    previous: string | null
+    current: string | null
+  }[]
+}
+
+export interface TrialMetrics {
+  alert_threshold_pct: number
+  breakout_min_samples: number
+  breakout_multiplier: number
+  ips: (TrialCoverage & {
+    ip_id: string
+    ip_name: string
+    accounts: (TrialCoverage & { account_id: string; handle: string })[]
+    evaluated: number
+    breakouts: number
+    videos: BreakoutDecision[]
+    daily: DailyChange[]
+  })[]
+  details: Record<string, { title: string; views: string | null }>
 }
