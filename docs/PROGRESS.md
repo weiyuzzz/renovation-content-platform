@@ -141,3 +141,6 @@
 从 main d2e4279 整合 #10、#11、#18、#20。保留 SQLite 外键、连接迁移、环境启动校验以及 Mock 工作台。独立账号功能和重跑步骤见 [演练指南](ACCOUNT-REHEARSAL.md)。
 
 本地执行 backend 下的 `python -m pytest -q`（64 项通过）、`python -m alembic upgrade head --sql`（生成 MySQL DDL）、`python -m app.convert_drafts ../tests/fixtures/drafts.csv --table rehearsal-only --output <新目录>`（1 条）。frontend 下的 `npm ci` 和 `npm run build` 通过。Vite preview 与隔离 SQLite 上的 `node scripts/smoke.mjs`、`node frontend/tests/account.mjs` 和 `node frontend/tests/workspace.mjs` 均通过。本机使用系统 Chromium，Mock 脚本通过临时副本指定浏览器路径。独立账号浏览器测试覆盖上传 JSON、预检、草稿、手机视口以及退出。未使用真实数据或外部授权。
+
+## RC1
+按脚本去重后排序再分页。预警使用现有发布、播放口径，按日展开查看前后成片。登记投放意向不调用外部平台。

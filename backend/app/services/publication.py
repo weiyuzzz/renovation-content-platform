@@ -86,6 +86,8 @@ def register(connection, actor, plan_id: str, entry: PublicationEntry):
 
     normalized_at = entry.published_at.astimezone(UTC)
     payload = entry.model_copy(update={"published_at": normalized_at}).model_dump(mode="json")
+    if not entry.advertise:  # Keep pre-RC1 replay hashes valid.
+        payload.pop("advertise")
     digest = payload_hash(payload)
     existing = connection.execute(select(db.video).where(db.video.c.plan_id == plan_id)).mappings().one_or_none()
     reference = find_ref(connection, actor, "douyin", account_id, "video", entry.external_video_id)
@@ -105,6 +107,10 @@ def register(connection, actor, plan_id: str, entry: PublicationEntry):
                    registered_by=actor.id, url=str(entry.url), published_at=utc_naive(entry.published_at),
                    source="manual")
     store_ref(connection, actor, "douyin", account_id, "video", entry.external_video_id, video_id, digest)
+    if entry.advertise:
+        key = add(connection, db.ad_request, actor, video_id=video_id, requested_by=actor.id)
+        audit(connection, actor, "advertising.request", "advertising_request", key,
+              ip_id=plan["ip_id"], after={"video_id": video_id})
     transition(connection, db.plan, plan, "published")
     transition(connection, db.script, script, "published")
     audit(connection, actor, "publication.register", "published_video", video_id, ip_id=plan["ip_id"],

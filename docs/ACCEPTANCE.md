@@ -82,3 +82,5 @@ A10（#14）开发试算已验证账号/IP 七日均播及覆盖、同账号历�
 ## 独立账号补充回归
 
 A03/A13 检查错误登录、冷却、CSRF、跨 IP 文件、角色授权撤销、重设密码、审计脱敏。A04/A06 验证账号换绑历史和空词库保护。A09/A10 对齐观察窗口、七日覆盖与均播。A11 在两个干净库导入同一个模板，复检重跑、未知 IP、冲突、预检后变更，验证 CSV 多行文案与分批。A14 由独立密码账号验证提交至看板的链路。见 [账号测试](../backend/tests/test_account_workspace.py)、[转换测试](../backend/tests/test_convert_drafts.py) 和 [浏览器测试](../frontend/tests/account.mjs)。合成数据结果不替代正式 UAT。
+
+RC1 · 2026-12-14，backend 下 python -m pytest -q 64 通过，frontend 下 npm run build 通过。独立账号覆盖投放占位重试和冲突。

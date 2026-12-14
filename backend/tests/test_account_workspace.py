@@ -159,10 +159,16 @@ def test_account_draft_to_dashboard_and_rebind(workspace):
     }).json()
     publication = ROOT + "/schedule/" + plan["id"] + "/publication"
     original = client.get(publication).json()["accounts"][0]
-    video = client.post(publication, headers=headers, json={
+    body = {
+        "advertise": True,
         "platform_account_id": original["id"], "external_video_id": "rehearsal-001",
         "published_at": published.isoformat(), "url": "https://douyin.example/001",
-    }).json()
+    }
+    video = client.post(publication, headers=headers, json=body).json()
+    key = client.get(publication).json()["video"]["ad_request_id"]
+    assert key and client.post(publication, headers=headers, json=body).json()["replayed"]
+    assert client.get(publication).json()["video"]["ad_request_id"] == key
+    assert client.post(publication, headers=headers, json={**body, "advertise": False}).status_code == 409
     metrics = ROOT + "/published-videos/" + video["id"] + "/metrics/"
     for milestone, days, expected in [(1, 1, 200), (3, 3, 200), (7, 1, 422), (7, 8, 422), (7, 7, 200)]:
         reply = client.put(metrics + str(milestone), headers=headers, json={

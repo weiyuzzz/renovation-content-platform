@@ -176,3 +176,8 @@ audit = scoped_table(
     Column("before_json", JSON), Column("after_json", JSON), Column("reason", Text),
     field("request_id", 64),
 )
+
+ad_request = scoped_table(
+    "advertising_request", parent("video_id", "published_video"),
+    parent("requested_by", "user_account"), UniqueConstraint("video_id"),
+)

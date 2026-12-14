@@ -112,3 +112,5 @@ erDiagram
 ## 20261214_accounts
 
 user_account 新增 failed_attempts 与 blocked_until。独立密码使用随机盐和 scrypt，哈希写入原 password_hash。新增 user_session，关联 user_id，保存 token_hash、csrf_token、expires_at 和通用元数据。账号角色变更与会话撤销同事务。mock_workspace_session 保留供测试。换绑保留 platform_account 原记录，published_video.platform_account_id 不变。导入沿用 external_ref 唯一约束。
+
+RC1 · advertising_request 以 video_id 唯一关联成片，requested_by 指向操作账号。

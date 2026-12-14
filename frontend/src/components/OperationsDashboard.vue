@@ -6,6 +6,9 @@ import DashboardOperations from './DashboardOperations.vue'
 import DashboardTrialMetrics from './DashboardTrialMetrics.vue'
 import { ApiError, errorMessage } from '../api/workspace'
 
+const alerts = computed(() => data.value?.trial_metrics.ips.flatMap(ip =>
+  ip.daily.flatMap(day => day.changes.filter(c => ['increase', 'decrease'].includes(c.status))
+    .map(change => ({ ip, day, change })))).sort((a, b) => b.day.date.localeCompare(a.day.date)) ?? [])
 const DashboardTrend = defineAsyncComponent(() => import('./DashboardTrend.vue'))
 const emit = defineEmits<{ sessionExpired: [] }>()
 const beijing = new Intl.DateTimeFormat('sv-SE', {
@@ -115,6 +118,21 @@ onUnmounted(() => pending?.abort())
     <p v-else-if="loading" class="table-state" role="status">正在读取运营数据…</p>
 
     <template v-else-if="data">
+      <section v-if="alerts.length" class="directory-surface dashboard-panel" aria-label="异常预警">
+        <h2>异常预警 · {{ alerts.length }} 条</h2>
+        <details v-for="{ ip, day, change } in alerts" :key="ip.ip_id + day.date + change.metric">
+          <summary style="cursor:pointer;color:#a23532;padding:8px 0">{{ day.date }} · {{ ip.ip_name }} ·
+            {{ change.metric === 'views' ? '七日播放' : '发布条数' }}
+            {{ change.status === 'increase' ? '+' : '' }}{{ change.change_pct }}%</summary>
+          <p v-for="group in [{label:'前一日',ids:day.previous_plan_ids,total:change.previous},
+                               {label:'当日',ids:day.current_plan_ids,total:change.current}]" :key="group.label">
+            {{ group.label }}（{{ group.total }}）
+            <a v-for="id in group.ids" :key="id" :href="'/schedule/' + id">
+              {{ data.trial_metrics.details[id]?.title }}　
+            </a>
+          </p>
+        </details>
+      </section>
       <section class="directory-surface dashboard-panel" aria-labelledby="overview-title">
         <div class="dashboard-panel-header">
           <h2 id="overview-title">周期概览</h2>

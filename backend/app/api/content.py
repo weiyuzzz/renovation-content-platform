@@ -157,6 +157,9 @@ def publication_detail(plan_id: UUID, request: Request):
                 db.platform_account.c.platform == "douyin", db.platform_account.c.active.is_(True),
             ).order_by(db.platform_account.c.handle)).mappings()]
         video = connection.execute(select(
+            select(db.ad_request.c.id).where(
+                db.ad_request.c.video_id == db.video.c.id, db.ad_request.c.seed_namespace == namespace,
+            ).scalar_subquery().label("ad_request_id"),
             db.video.c.id, db.video.c.published_at, db.video.c.url, db.video.c.source,
             db.platform_account.c.handle, db.external_ref.c.external_id.label("external_video_id"),
         ).select_from(db.video.join(
