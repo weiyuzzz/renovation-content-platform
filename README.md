@@ -1,5 +1,7 @@
 # 家装多 IP 内容投放管理平台
 
+V1.0 RC3 隔离演练请先阅读 [候选版说明](docs/RELEASE-V1.md) 和 [独立账号启动步骤](docs/ACCOUNT-REHEARSAL.md)。
+
 P0 已支持 Mock 工作台及独立账号工作台。优先阅读 [零外部依赖的账号演练、CSV 转换与切换指南](docs/ACCOUNT-REHEARSAL.md)。正式环境接入和验收仍需核对实际样本、权限与部署配置。
 
 ```text

@@ -23,6 +23,43 @@ try {
   await page.goto(base + '/scripts')
   await page.getByText('演练稿 · 瓷砖验收', { exact: true }).first().waitFor()
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  const root = base + '/api/v1/workspace'
+  const { csrf_token } = await (await page.request.get(root + '/auth/session')).json()
+  async function api(path, data, method = 'POST') {
+    const response = await page.request.fetch(root + path, {
+      method: data ? method : 'GET', data, headers: { 'X-CSRF-Token': csrf_token },
+    })
+    assert.ok(response.ok(), path + ' ' + response.status())
+    return response.json()
+  }
+  const [script] = (await api('/scripts')).items
+  const transition = '/scripts/' + script.id + '/transitions'
+  await api(transition, { action: 'submit', expected_revision: 1 })
+  const approved = await api(transition, { action: 'approve', expected_revision: 2 })
+  const plan = await api('/schedule', {
+    version_id: approved.versions[0].id, scheduled_at: '2025-09-01T11:00:00+08:00',
+  })
+  await page.goto(base + '/schedule/' + plan.id)
+  await page.getByLabel('抖音视频 ID').fill('rc3-test')
+  await page.getByLabel('成片链接').fill('https://douyin.example/demo')
+  await page.getByLabel('实际发布时间').fill('2025-09-01T11:00')
+  await page.getByLabel(/需要投放/).check()
+  await page.getByRole('button', { name: '确认登记发布' }).click()
+  await page.getByText('已创建投放计划占位').waitFor()
+  const { video } = await api('/schedule/' + plan.id + '/publication')
+  for (const day of [1, 3, 7]) {
+    await api('/published-videos/' + video.id + '/metrics/' + day, {
+      observed_at: '2025-09-0' + (1 + day) + 'T11:00:00+08:00', views: day * 100,
+    }, 'PUT')
+  }
+  const period = '?start=2025-09-01&end=2025-09-01'
+  const stats = await api('/dashboard' + period)
+  assert.equal(stats.published, 1)
+  assert.deepEqual(stats.playback.map(slot => slot.views), ['100', '300', '700'])
+  await page.goto(base + '/dashboard' + period)
+  await page.getByText('700.00', {exact:true}).first().waitFor()
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  console.log('PASS: import, review, schedule, mobile publication, playback and dashboard reconciliation')
   await page.goto(base + '/settings/users')
   await page.getByRole('button', {name: '新建账号'}).click()
   await page.getByLabel('初始密码').waitFor()
