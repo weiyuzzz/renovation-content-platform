@@ -1106,3 +1106,19 @@ def test_combined_owner_author_keeps_writes_inside_assigned_ips(client):
                 "tempo": "慢", "conversion_action": "无", "conclusion": "只读 IP"}
     assert client.post(f"{root}/benchmark/videos/{video}/analyses",
                        headers=csrf, json=analysis).status_code == 403
+
+
+def test_rc_material_order_across_pages(data_engine):
+    from app.core.seed_policy import DATASET
+    from app.services.identity import load_identity
+    from app.services.materials import list_materials
+
+    with data_engine.begin() as connection:
+        actor, _ = load_identity(connection, fixture_id("user", 1), DATASET)
+        ips = list(connection.scalars(select(db.ip.c.id)))
+        def counts(page, size):
+            rows = list_materials(connection, actor, ips, None, None, "", [], False, page, size)
+            return [r["references"] for r in rows["items"]]
+        all_counts = counts(1, 100)
+        assert max(all_counts) > min(all_counts)
+        assert counts(1, 4) + counts(2, 4) == sorted(all_counts, reverse=True)[:8]
