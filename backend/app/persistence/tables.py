@@ -32,11 +32,17 @@ role = scoped_table("role", field("code", 40), field("name", 80), UniqueConstrai
 user = scoped_table(
     "user_account", field("username", 80), field("display_name", 100),
     field("password_hash", 255, nullable=True), Column("enabled", Boolean, nullable=False),
+    Column("failed_attempts", Integer, nullable=False, server_default="0"), Column("blocked_until", DateTime),
     UniqueConstraint("username"),
 )
 
 workspace_session = scoped_table(
     "mock_workspace_session", parent("user_id", "user_account"),
+    field("token_hash", 64), field("csrf_token", 64),
+    Column("expires_at", DateTime, nullable=False, index=True), UniqueConstraint("token_hash"),
+)
+user_session = scoped_table(
+    "user_session", parent("user_id", "user_account"),
     field("token_hash", 64), field("csrf_token", 64),
     Column("expires_at", DateTime, nullable=False, index=True), UniqueConstraint("token_hash"),
 )

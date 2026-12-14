@@ -6,8 +6,6 @@ from sqlalchemy import delete, func, or_, select, union
 from app.persistence import tables as db
 from app.services.common import DomainError, audit
 
-ASSET_PREFIX = "/api/v1/mock/workspace/materials"
-
 
 def labels(values):
     normalized = sorted({normalize("NFKC", value).casefold().strip() for value in values})
@@ -21,7 +19,8 @@ def can_open(row):
 
 
 def describe(row):
-    root = f"{ASSET_PREFIX}/{row['id']}"
+    prefix = "/api/v1/mock/workspace" if row["seed_namespace"] else "/api/v1/workspace"
+    root = f"{prefix}/materials/{row['id']}"
     readable = can_open(row)
     return {
         "id": row["id"], "ip_id": row["ip_id"], "kind": row["kind"], "filename": row["filename"],

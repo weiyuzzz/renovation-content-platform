@@ -3,6 +3,7 @@ from collections import defaultdict
 from sqlalchemy import delete, insert, select, update
 
 from app.persistence import tables as db
+from app.services.credentials import hash_password
 from app.services.common import DomainError, add, audit, payload_hash
 
 ACCESS_FIELDS = ("enabled", "roles", "ip_ids")
@@ -59,25 +60,28 @@ def replace_links(connection, actor, table, user_id, target_key, ids):
 
 def save_user(connection, actor, body, user_id=None):
     actor.require_operator()
+    if actor.seed_namespace is None and user_id is None and not body.password:
+        raise DomainError(422, "PASSWORD_REQUIRED", "请填写初始密码。")
+    password = hash_password(body.password.get_secret_value()) if body.password and actor.seed_namespace is None else None
     roles, ips = options(connection, actor)
     role_ids = {row["code"]: row["id"] for row in roles}
     ip_ids = {row["id"] for row in ips}
     requested_roles, requested_ips = sorted(set(body.roles)), sorted({str(ip_id) for ip_id in body.ip_ids})
     if set(requested_roles) - role_ids.keys() or set(requested_ips) - ip_ids:
-        raise DomainError(422, "INVALID_ACCESS_SCOPE", "请选择当前测试环境中的角色和 IP。")
+        raise DomainError(422, "INVALID_ACCESS_SCOPE", "请选择当前环境中的角色和 IP。")
 
     target = {"display_name": body.display_name, "enabled": body.enabled,
               "roles": requested_roles, "ip_ids": requested_ips}
     before = None
     if user_id is None:
         user_id = add(connection, db.user, actor, username=body.username, display_name=body.display_name,
-                      enabled=body.enabled)
+                      enabled=body.enabled, password_hash=password)
     else:
         current = users(connection, actor, user_id)
         if not current:
-            raise DomainError(404, "USER_NOT_FOUND", "找不到该测试账号。")
+            raise DomainError(404, "USER_NOT_FOUND", "找不到该账号。")
         before = current[0]
-        if all(before[field] == value for field, value in target.items()):
+        if not password and all(before[field] == value for field, value in target.items()):
             return {**before, "session_revoked": False}
         if before["revision"] != body.expected_revision:
             raise DomainError(409, "STALE_USER", "账号已被其他操作更新，请重新载入后保存。")
@@ -92,16 +96,21 @@ def save_user(connection, actor, body, user_id=None):
                 raise DomainError(409, "LAST_OPERATOR", "请保留至少一个启用的操盘手账号。")
         connection.execute(update(db.user).where(db.user.c.id == user_id, scoped(actor, db.user))
                            .values(display_name=body.display_name, enabled=body.enabled))
+        if password:
+            connection.execute(update(db.user).where(db.user.c.id == user_id)
+                               .values(password_hash=password, failed_attempts=0, blocked_until=None))
+            audit(connection, actor, "account.password_reset", "user_account", user_id)
 
     access_changed = before is not None and access_snapshot(before) != access_snapshot(target)
     if before is None or access_changed:
         replace_links(connection, actor, db.user_role, user_id, "role_id", [role_ids[code] for code in requested_roles])
         replace_links(connection, actor, db.ip_grant, user_id, "ip_id", requested_ips)
-    if access_changed:
-        sessions = db.workspace_session
+    revoke = access_changed or (before is not None and password is not None)
+    if revoke:
+        sessions = db.workspace_session if actor.seed_namespace else db.user_session
         connection.execute(delete(sessions).where(sessions.c.user_id == user_id, scoped(actor, sessions)))
 
     action = "workspace.user_create" if before is None else "workspace.user_update"
     audit(connection, actor, action, "user_account", user_id,
           before=access_snapshot(before) if before else None, after=access_snapshot(target))
-    return {**users(connection, actor, user_id)[0], "session_revoked": access_changed}
+    return {**users(connection, actor, user_id)[0], "session_revoked": revoke}

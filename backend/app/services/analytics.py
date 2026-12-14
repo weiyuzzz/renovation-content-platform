@@ -4,6 +4,7 @@ from sqlalchemy import or_, select
 
 from app.persistence import tables as db
 from app.services import dashboard_metrics, scripting
+from app.services.observation import valid_observation
 from app.services.common import DomainError, utc_naive
 
 BEIJING = timezone(timedelta(hours=8))
@@ -50,6 +51,8 @@ def capacity_week(start, end, today, week_start, profiles, counts):
 def dashboard(connection, actor, start: date, end: date, ip_id: str | None, *, trial_rules: dashboard_metrics.TrialRules):
     if not 0 <= (end - start).days < 92 or start == date.min or end > date.max - 6 * DAY:
         raise DomainError(422, "INVALID_RANGE", "请选择起止顺序正确且不超过 92 天的日期范围。")
+    now = datetime.now(BEIJING)
+    as_of = utc_naive(now)
     start_at = utc_naive(datetime.combine(start, time.min, BEIJING))
     stop_at = utc_naive(datetime.combine(end + DAY, time.min, BEIJING))
     namespace = actor.seed_namespace
@@ -67,7 +70,7 @@ def dashboard(connection, actor, start: date, end: date, ip_id: str | None, *, t
     query = select(
         plan.c.id.label("plan_id"), plan.c.ip_id, ip.c.canonical_name.label("ip_name"),
         plan.c.scheduled_at, plan.c.status, version.c.title, version.c.version_no, video.c.published_at,
-        metric.c.milestone, metric.c.views,
+        metric.c.milestone, metric.c.views, metric.c.observed_at,
     ).select_from(
         plan.join(version, version.c.id == plan.c.version_id)
         .join(ip, ip.c.id == plan.c.ip_id)
@@ -118,6 +121,8 @@ def dashboard(connection, actor, start: date, end: date, ip_id: str | None, *, t
             }
         if row["milestone"] is not None:
             day, views = row["milestone"], row["views"]
+            if not valid_observation(published, row["observed_at"], day, as_of):
+                views = None
             plans[row["plan_id"]]["playback"][day] = {"views": str(views) if views is not None else None}
             if in_publication_range and views is not None:
                 ip_stats["views"][day] += views
@@ -125,7 +130,6 @@ def dashboard(connection, actor, start: date, end: date, ip_id: str | None, *, t
 
     totals = {day: sum(row["views"][day] for row in comparison.values()) for day in MILESTONES}
     recorded = {day: sum(row["recorded"][day] for row in comparison.values()) for day in MILESTONES}
-    now = datetime.now(BEIJING)
     today = now.date()
     first_week = monday(start)
     capacity = [

@@ -1,6 +1,6 @@
 # 家装多 IP 内容投放管理平台
 
-当前交付 S0 基础工程及 P0 开发数据、Mock 导入和抖音人工登记后端。Web 首页已提供开发登录、后台导航和 IP 档案。P0 范围、架构和开发路线见 `docs/`。
+P0 已支持 Mock 工作台及独立账号工作台。优先阅读 [零外部依赖的账号演练、CSV 转换与切换指南](docs/ACCOUNT-REHEARSAL.md)。正式环境接入和验收仍需核对实际样本、权限与部署配置。
 
 ```text
 backend/      FastAPI、SQLAlchemy、Alembic、Pytest
@@ -45,6 +45,7 @@ docker compose exec api python -m alembic upgrade head
 Set-Location backend
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+$env:APP_ENVIRONMENT = 'development'
 $env:APP_CHECK_DATABASE = 'false'
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```

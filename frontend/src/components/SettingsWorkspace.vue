@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { ApiError, errorMessage, request, write, type Session } from '../api/workspace'
+import { isMock, ApiError, errorMessage, request, write, type Session } from '../api/workspace'
 import UserDirectory from './UserDirectory.vue'
 import { managedRoleNames, type AccessState } from '../api/users'
 import { chinaTime, downloadJson, sourceNames, type DataSource } from '../api/operations'
@@ -12,7 +12,7 @@ interface Versions { active_version: number; versions: { version_no: number }[];
 interface AuditRow { id: string; display_name: string; action: string; object_type: string; object_id: string; created_at: string; outcome: string; access_change?: {before: AccessState | null; after: AccessState} }
 interface AuditData { items: AuditRow[]; users: { id: string; display_name: string }[]; has_more: boolean }
 interface Report {
-  source: DataSource; mapping_version: string; counts: { ready: number; skipped: number; error: number }
+  preview_hash?: string; source: DataSource; mapping_version: string; counts: { ready: number; skipped: number; error: number }
   rows: { row: number; source_key: string | null; ip_id: string | null; status: 'ready' | 'skipped' | 'error'; issues: { field: string; code: string }[] }[]
   by_ip: { ip_id: string; ready: number; skipped: number; error: number }[]
   created?: number; skipped?: number
@@ -28,7 +28,7 @@ const scopeNames = { general: '通用', local_ads: '本地推' }
 const categoryNames = { absolute: '绝对化用语', promise: '功效承诺', competitor: '贬低同行' }
 const rowNames = { ready: '可导入', skipped: '已存在', error: '需修正' }
 const issueNames: Record<string, string> = {
-  DUPLICATE_SOURCE_KEY: '批次内来源键重复', UNKNOWN_IP_KEY: '找不到 IP 映射',
+  INVALID_TEXT: '请去掉键首尾空格并填写有效内容', DUPLICATE_SOURCE_KEY: '批次内来源键重复', UNKNOWN_IP_KEY: '找不到 IP 映射',
   IMPORT_CONFLICT: '来源键已存在，内容不同', missing: '缺少必填字段',
   extra_forbidden: '模板没有此字段', string_type: '应填写文本', list_type: '应填写数组',
   string_too_short: '内容为空', string_too_long: '超过长度限制', model_type: '应填写 JSON 对象',
@@ -42,7 +42,8 @@ const auditData = ref<AuditData>()
 const offset = ref(0)
 const auditFilter = ref({ actor_id: '', action: '', object_id: '', start: '', end: '' })
 const auditQuery = ref('')
-const mode = ref<'mock' | 'manual'>('mock')
+const template = isMock ? 'fixture-v1' : 'draft-v1'
+const mode = ref<'mock' | 'manual'>(isMock ? 'mock' : 'manual')
 const json = ref('')
 const report = ref<Report>()
 const prepared = ref<object>()
@@ -126,16 +127,32 @@ function resetReport() {
   prepared.value = undefined
 }
 
+function readFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  resetReport()
+  json.value = ''
+  input.value = ''
+  void run(async () => {
+    if (file.size > 3000000) {
+      error.value = '文件超过 3 MB，请拆分批次。'
+      return
+    }
+    json.value = await file.text()
+  })
+}
+
 function preview() {
   resetReport()
   void run(async () => {
     const body = mode.value === 'mock' ? { mapping_version: 'fixture-v1' } : JSON.parse(json.value)
-    if (!body || body.mapping_version !== 'fixture-v1' || (mode.value === 'manual' && !Array.isArray(body.records))) {
-      error.value = '请使用 fixture-v1 模板，填写 records 数组。'
+    if (!body || body.mapping_version !== template || (mode.value === 'manual' && !Array.isArray(body.records))) {
+      error.value = `请使用 ${template} 模板，填写 records 数组。`
       return
     }
     report.value = await request<Report>('/migration/feishu/preflight', write('POST', body, props.session.csrf_token))
-    prepared.value = body
+    prepared.value = isMock ? body : { ...body, preview_hash: report.value.preview_hash }
     notice.value = '预检完成。'
   })
 }
@@ -156,7 +173,7 @@ function apply() {
 }
 
 function sample() {
-  void run(async () => downloadJson('feishu-fixture-v1.json', await request('/migration/feishu/sample')))
+  void run(async () => downloadJson(`feishu-${template}.json`, await request('/migration/feishu/sample')))
 }
 
 onMounted(() => {
@@ -178,10 +195,10 @@ onMounted(() => {
 <template>
   <section class="operations-workspace" :aria-busy="busy">
     <header class="page-title"><h1>{{ names[view] }}</h1>
-      <p v-if="view === 'users'">维护测试账号、角色和可访问的 IP 范围。</p>
+      <p v-if="view === 'users'">维护账号、角色和可访问的 IP 范围。</p>
       <p v-else-if="view === 'words'">发布后的词库会用于后续检测，历史扫描仍引用当时的版本。</p>
-      <p v-else-if="view === 'audit'">按操作者、操作、对象或时间查找测试环境的审计记录。</p>
-      <p v-else>使用测试数据预检飞书映射，核对通过后导入脚本草稿。</p>
+      <p v-else-if="view === 'audit'">按操作者、操作、对象或时间查找审计记录。</p>
+      <p v-else>校验来源键与 IP，核对通过后按批次导入脚本草稿。</p>
     </header>
     <nav class="operations-tabs settings-tabs" aria-label="系统设置">
       <a v-if="operator" href="/settings/users" :aria-current="view === 'users' ? 'page' : undefined">用户与授权</a>
@@ -199,6 +216,7 @@ onMounted(() => {
       <button v-if="error && !versions" class="button secondary" @click="run(() => loadWords())">重新加载</button>
       <template v-if="versions">
         <div class="operations-filters">
+          <p v-if="!versions.items.length">尚未配置词条，请先编辑并发布通用词库。配置前仅能保存草稿。</p>
           <label>查看版本<select :value="requested" :disabled="busy || editing" @change="run(() => loadWords(Number(($event.target as HTMLSelectElement).value)))">
             <option v-for="version in versions.versions" :key="version.version_no" :value="version.version_no">
               v{{ version.version_no }}{{ version.version_no === versions.active_version ? '（生效中）' : '' }}
@@ -212,7 +230,7 @@ onMounted(() => {
             @click="publish(requested)">恢复此版本并发布</button>
         </div>
         <form v-if="editing" class="operations-form" @submit.prevent="publish()">
-          <p>停用会保留词条但跳过匹配。发布后新版立即用于测试检测。</p>
+          <p>停用会保留词条但跳过匹配。发布后新版立即用于检测。</p>
           <div v-for="(term, index) in terms" :key="index" class="operations-filters word-edit-row">
             <label>词条<input :id="'term-' + index" v-model="term.term" required maxlength="160"></label>
             <label>风险<select v-model="term.risk"><option v-for="(name, key) in riskNames" :key="key" :value="key">{{ name }}</option></select></label>
@@ -225,10 +243,10 @@ onMounted(() => {
           </div>
           <div class="operations-actions">
             <button type="button" class="button secondary" :disabled="terms.length >= 1000 || busy" @click="addTerm">新增词条</button>
-            <button class="button primary" :disabled="busy">发布新版本</button>
+            <button class="button primary" :disabled="busy || !terms.some(term => term.enabled && term.platform_scope === 'general')">发布新版本</button>
             <button type="button" class="button secondary" :disabled="busy" @click="editing = false">取消编辑</button>
           </div>
-          <p v-if="!terms.some(term => term.enabled)">这份草稿没有启用的词条。</p>
+          <p v-if="!terms.some(term => term.enabled && term.platform_scope === 'general')">请至少启用一个通用词条。</p>
         </form>
         <section v-else class="operations-results" aria-label="词条列表">
           <p v-if="!visibleTerms.length">此版本在所选范围内没有词条。</p>
@@ -278,8 +296,10 @@ onMounted(() => {
       <template v-else>
         <form class="operations-form" @submit.prevent="preview">
           <label>数据来源<select v-model="mode" :disabled="busy" @change="resetReport">
-            <option value="mock">内置模拟数据</option><option value="manual">人工 JSON（测试映射 fixture-v1）</option>
+            <option v-if="isMock" value="mock">内置模拟数据</option><option value="manual">人工 JSON（{{ template }}）</option>
           </select></label>
+          <p v-if="!isMock">每批最多 200 行。source_table 填固定表标识，source_key 填原记录唯一键，ip_key 填档案标准名。仅导入草稿，不包含历史审批、附件和发布状态。</p>
+          <label v-if="mode === 'manual'">读取模板文件<input type="file" accept=".json,application/json" :disabled="busy" @change="readFile"></label>
           <label v-if="mode === 'manual'">迁移 JSON<textarea v-model="json" maxlength="3000000" rows="7" required :disabled="busy" @input="resetReport"></textarea></label>
           <div class="operations-actions">
             <button class="button primary" :disabled="busy">运行预检</button>

@@ -6,14 +6,14 @@ from fastapi import APIRouter, Query, Request
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from sqlalchemy import case, select
 
-from app.api.mock_content import content_session
+from app.api.access import content_session
 from app.contracts.script import Scope
 from app.persistence import tables as db
 from app.services import scripting, word_library
 from app.services.common import DomainError, utc_naive
 from app.services.workspace_users import USER_ACTIONS, access_snapshot
 
-router = APIRouter(prefix="/mock/workspace", tags=["Mock settings"])
+router = APIRouter(tags=["settings"])
 
 
 class WordInput(BaseModel):

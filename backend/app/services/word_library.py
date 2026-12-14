@@ -51,6 +51,8 @@ def publish(connection, actor, expected_version, terms, restore_version):
         keys.add(key)
         rows.append({**term, "normalized_term": text})
 
+    if not any(row["enabled"] and row["platform_scope"] == "general" for row in rows):
+        raise DomainError(422, "NO_GENERAL_TERMS", "须保留至少一个启用的通用词条。")
     version_no = latest + 1
     version_id = add(connection, db.word_set, actor, version_no=version_no, created_by=actor.id)
     for row in rows:

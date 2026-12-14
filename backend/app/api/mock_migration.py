@@ -5,7 +5,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.mock import feishu
-from app.api.mock_content import content_session
+from app.api.access import content_session
 from app.services.imports import import_feishu, preflight_feishu
 
 router = APIRouter(prefix="/mock/workspace", tags=["Mock history migration"])

@@ -1,5 +1,5 @@
 from collections.abc import Iterator
-from typing import Annotated, Literal
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Request, Response
@@ -10,7 +10,7 @@ from sqlalchemy.engine import Connection
 
 from app.api.mock_access import mock_identity, mock_transaction
 from app.core.seed_policy import DATASET
-from app.external.competitor import CompetitorDataset, CompetitorReader
+from app.external.competitor import CompetitorImport, CompetitorReader
 from app.external.douyin import PlaybackEntry, PublicationEntry
 from app.external.feishu import FeishuScript, FeishuScriptReader
 from app.persistence import tables as db
@@ -29,12 +29,6 @@ competitor: CompetitorReader = MockCompetitorReader()
 class FeishuImport(BaseModel):
     model_config = ConfigDict(extra="forbid")
     records: list[FeishuScript] | None = Field(default=None, max_length=1000)
-
-
-class CompetitorImport(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    source: Literal["mock", "manual"] = "mock"
-    data: CompetitorDataset | None = None
 
 
 class PlanEntry(BaseModel):

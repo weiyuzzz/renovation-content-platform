@@ -16,6 +16,7 @@ const numberFields = { views: '播放量', likes: '点赞数', comments: '评论
 const sourceNames: Record<string, string> = { manual: '人工录入', mock: 'Mock 数据', seed: '种子数据', import: '历史导入' }
 const registration = ref({ platform_account_id: '', external_video_id: '', url: '', published_at: '' })
 const editing = ref<Milestone | null>(null)
+const observationDate = ref('')
 const playback = ref({ observed_at: '', views: '', likes: '', comments: '', completion_rate: '' })
 const playbackTitle = ref<HTMLHeadingElement>()
 const formatter = new Intl.DateTimeFormat('en-GB', {
@@ -67,12 +68,16 @@ async function register() {
   finally { busy.value = false }
 }
 async function openEditor(day: Milestone) {
+  const issued = data.value?.video?.published_at
+  const target = issued ? localValue(new Date(Date.parse(issued) + day * 86400000).toISOString()).slice(0, 10) : ''
+  const current = localValue(new Date().toISOString())
   const snapshot = data.value?.metrics.find(slot => slot.milestone === day)?.snapshot
   error.value = ''
   notice.value = ''
+  observationDate.value = target
   editing.value = day
   playback.value = {
-    observed_at: localValue(snapshot?.observed_at ?? new Date().toISOString()),
+    observed_at: snapshot ? localValue(snapshot.observed_at) : current.startsWith(target) ? current : '',
     views: snapshot?.views ?? '', likes: snapshot?.likes ?? '', comments: snapshot?.comments ?? '',
     completion_rate: snapshot?.completion_rate == null ? '' : showRate(snapshot.completion_rate),
   }
@@ -117,7 +122,7 @@ onMounted(load)
     <header class="directory-heading">
       <div>
         <h1 id="publication-title">发布与播放数据</h1>
-        <p class="page-description">登记抖音成片，并回填首日、三日和七日的观察数据。</p>
+        <p class="page-description">按北京时间，发布日为第 0 天。可补录第 1、3、7 天实际观察的数据。</p>
       </div>
     </header>
     <p v-if="loading" role="status" class="table-state">正在读取排期…</p>
@@ -192,7 +197,7 @@ onMounted(load)
           </dl>
           <form v-if="editing === milestone" class="publication-form playback-form" @submit.prevent="savePlayback">
             <p v-if="error" role="alert" class="inline-message error publication-wide">{{ error }}</p>
-            <label>观察时间（北京）<input type="datetime-local" step="1" :id="'playback-observed-' + milestone" v-model="playback.observed_at" required></label>
+            <label>观察时间（北京 {{ observationDate }}）<input type="datetime-local" :min="observationDate + 'T00:00:00'" :max="observationDate + 'T23:59:59'" step="1" :id="'playback-observed-' + milestone" v-model="playback.observed_at" required></label>
             <label v-for="(label, key) in numberFields" :key="key">{{ label }}
               <input v-model="playback[key]" inputmode="numeric" pattern="[0-9]+" maxlength="19"></label>
             <label>完播率（%）<input v-model="playback.completion_rate" inputmode="decimal" type="number" min="0" max="100" step="0.001"></label>

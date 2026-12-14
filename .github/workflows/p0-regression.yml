@@ -39,6 +39,17 @@ jobs:
           curl --fail --silent --show-error --retry 15 --retry-connrefused http://127.0.0.1:5173/api/v1/ready
           node scripts/smoke.mjs
           P0_BROWSER_ARTIFACTS="$RUNNER_TEMP/p0-screenshots" node frontend/tests/workspace.mjs
+      - name: Independent workspace login and draft import
+        shell: bash
+        run: |
+          export REHEARSAL_PASSWORD="$(openssl rand -hex 24)"
+          (cd backend && exec python -m seeds.rehearsal --port 15151 --directory "$RUNNER_TEMP/accounts") &
+          api_pid=$!
+          (cd frontend && API_PROXY_TARGET=http://127.0.0.1:15151 exec ./node_modules/.bin/vite preview --host 127.0.0.1 --port 15152 --strictPort) &
+          web_pid=$!
+          trap 'kill "$api_pid" "$web_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 12 --retry-delay 1 --retry-connrefused http://127.0.0.1:15151/api/v1/ready
+          P0_BROWSER_URL=http://127.0.0.1:15152 node frontend/tests/account.mjs
       - name: Retain Chromium screenshots and server logs
         if: always()
         uses: actions/upload-artifact@v4

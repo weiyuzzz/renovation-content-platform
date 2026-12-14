@@ -1,5 +1,7 @@
 # REST API 规范
 
+当前独立账号接口、数据切换与验证步骤见 [独立账号演练](ACCOUNT-REHEARSAL.md)。下文早期开发记录保留用于追踪。
+
 S0 已实现 `GET /api/v1/health` 和 `GET /api/v1/ready`。本轮在开发及测试环境增加显式标记的 Mock 路由。通用 P0 REST 合同仍需结合 [待确认事项](DECISIONS.md) 冻结。FastAPI 在 `/docs` 和 `/openapi.json` 输出当前已实现合同。
 
 ## 公共约定
@@ -188,3 +190,9 @@ stateDiagram-v2
 | `details` | 按授权排期 ID 索引标题和有效七日播放值，包括首个筛选日前一日成片供下钻。历史爆款基线只返回样本数和中位数 |
 
 公式、观察窗口和缺值条件见 [决策记录](DECISIONS.md#14-看板指标开发试算)。
+
+## 独立账号工作台
+
+GET /api/v1/runtime 仅返回 mode（mock 或 account）和 environment。账号模式前缀为 /api/v1/workspace，不注册 Mock 路由或测试账号枚举。POST /auth/login 接受 username 和 password，返回 user、csrf_token，设置 8 小时 HttpOnly、SameSite Strict Cookie，预发布/生产强制 Secure。GET /auth/session 查询会话。写请求及 POST /auth/logout 需 X-CSRF-Token。连续 5 次密码错误暂停登录 5 分钟。POST /settings/users 新建账号必须有 password，PUT /settings/users/{id} 可重置密码，重置和权限变更都撤销会话。
+
+IP、脚本、合规、排期、发布、看板、素材、用户、对标、选题和审计沿用工作台相对路径。独立模式对标导入仅接受 manual。GET /migration/feishu/sample 下载空模板。POST /migration/feishu/preflight 接受 draft-v1、source_table 与 records，返回逐行校验和 preview_hash。POST /migration/feishu/apply 提交同一批次和 preview_hash，重新校验。冲突行或未知 IP 导致整批拒绝，内容或 IP 映射变化须重新预检。详见 [演练指南](ACCOUNT-REHEARSAL.md)。

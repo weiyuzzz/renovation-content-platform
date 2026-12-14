@@ -59,7 +59,8 @@ def script_list(connection, actor, q, status, ip_id):
     query = select(db.script.c.id, db.script.c.ip_id, db.script.c.title, db.script.c.status,
                    db.script.c.current_version_no, db.ip.c.canonical_name.label("ip_name")).join(
         db.ip, db.ip.c.id == db.script.c.ip_id,
-    ).where(db.script.c.seed_namespace == actor.seed_namespace, visibility(actor, db.script.c.ip_id))
+    ).where(db.script.c.seed_namespace == actor.seed_namespace, db.ip.c.seed_namespace == actor.seed_namespace,
+            visibility(actor, db.script.c.ip_id))
     if q:
         query = query.where(db.script.c.title.contains(q, autoescape=True))
     if status:
@@ -91,6 +92,7 @@ def detail(connection, actor, script_id):
     ).join(db.user, db.user.c.id == db.review.c.actor_id)
       .join(db.version, db.version.c.id == db.review.c.version_id).where(
         db.review.c.script_id == script_id, db.review.c.seed_namespace == actor.seed_namespace,
+        db.user.c.seed_namespace == actor.seed_namespace, db.version.c.seed_namespace == actor.seed_namespace,
     ).order_by(db.version.c.version_no.desc(), db.review.c.created_at.desc())).mappings().all()
     versions = connection.execute(select(
         db.version.c.id, db.version.c.version_no, db.version.c.title,
@@ -158,6 +160,8 @@ def current_word_set(connection, actor, scope):
         db.word.c.word_set_id == word_set["id"], db.word.c.seed_namespace == actor.seed_namespace,
         db.word.c.platform_scope.in_(allowed), db.word.c.enabled.is_(True),
     ).order_by(db.word.c.id)).mappings().all()
+    if not any(term["platform_scope"] == "general" for term in terms):
+        raise DomainError(409, "NO_GENERAL_TERMS", "请操盘手先在系统设置发布有效的通用词库。")
     return word_set, terms
 
 

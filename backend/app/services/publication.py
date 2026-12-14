@@ -1,9 +1,10 @@
-from datetime import UTC
+from datetime import UTC, datetime
 
 from sqlalchemy import select, update
 
 from app.external.douyin import PlaybackEntry, PublicationEntry
 from app.persistence import tables as db
+from app.services.observation import valid_observation
 from app.services.common import DomainError, add, audit, find_ref, payload_hash, store_ref, utc_naive
 
 
@@ -120,6 +121,9 @@ def record_playback(connection, actor, video_id: str, milestone: int, entry: Pla
     observed_at = utc_naive(entry.observed_at)
     if observed_at < video["published_at"]:
         raise DomainError(422, "OBSERVATION_BEFORE_PUBLICATION", "观察时间早于发布时间。")
+
+    if not valid_observation(video["published_at"], observed_at, milestone, datetime.now(UTC).replace(tzinfo=None)):
+        raise DomainError(422, "OBSERVATION_WINDOW", f"请填写北京发布日后第 {milestone} 天的实际观察时间，不能晚于当前时间。")
 
     existing = connection.execute(select(db.metric).where(
         db.metric.c.video_id == video_id, db.metric.c.milestone == milestone,

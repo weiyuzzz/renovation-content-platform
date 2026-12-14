@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { managedRoleNames, userDirectory, type AccessState, type ManagedUser, type UserDirectory } from '../api/users'
-import { ApiError, errorMessage, type Session } from '../api/workspace'
+import { isMock, ApiError, errorMessage, type Session } from '../api/workspace'
 
 const props = defineProps<{ session: Session }>()
 const emit = defineEmits<{ sessionExpired: [] }>()
@@ -11,6 +11,8 @@ const status = ref('')
 const busy = ref(false)
 const error = ref('')
 const notice = ref('')
+const password = ref('')
+const accountLabel = isMock ? '测试账号' : '账号'
 const editing = ref(false)
 const selected = ref<ManagedUser>()
 const form = ref<AccessState & { display_name: string; username: string }>(emptyForm())
@@ -50,6 +52,7 @@ async function load() {
 }
 
 async function edit(row?: ManagedUser) {
+  password.value = ''
   selected.value = row
   form.value = row
     ? { display_name: row.display_name, username: row.username, enabled: row.enabled, roles: [...row.roles], ip_ids: [...row.ip_ids] }
@@ -64,6 +67,7 @@ async function edit(row?: ManagedUser) {
 }
 
 async function closeEditor() {
+  password.value = ''
   editing.value = false
   error.value = ''
   stale.value = false
@@ -88,7 +92,8 @@ async function save() {
   notice.value = ''
   try {
     const { username, ...values } = form.value
-    const target = await userDirectory.save(values, props.session.csrf_token, username, selected.value)
+    const payload = password.value ? { ...values, password: password.value } : values
+    const target = await userDirectory.save(payload, props.session.csrf_token, username, selected.value)
     if (target.session_revoked && target.id === props.session.user.id) {
       emit('sessionExpired')
       return
@@ -99,7 +104,7 @@ async function save() {
       data.value.items = items.sort((left, right) => left.username.localeCompare(right.username))
     }
     await closeEditor()
-    notice.value = target.session_revoked ? '授权已保存。该账号需要重新登录。' : '测试账号已保存。'
+    notice.value = target.session_revoked ? '授权已保存。该账号需要重新登录。' : accountLabel + '已保存。'
   } catch (failure) {
     handleFailure(failure)
     await nextTick()
@@ -113,18 +118,22 @@ onMounted(() => { if (isOperator.value) void load() })
 <template>
   <p v-if="!isOperator">当前角色没有用户与授权管理权限。</p>
   <template v-else>
-    <p v-if="busy && !data" role="status">正在读取测试账号…</p>
+    <p v-if="busy && !data" role="status">正在读取账号…</p>
     <p v-if="error && !editing" class="inline-message error" role="alert">{{ error }}</p>
     <p v-if="notice" class="inline-message success" role="status">{{ notice }}</p>
     <button v-if="!data && error" type="button" class="button secondary" @click="load">重新加载账号</button>
     <template v-if="data">
       <form v-if="editing" class="operations-form operations-detail account-editor" aria-labelledby="account-edit-title" @submit.prevent="save">
-        <h2 id="account-edit-title" ref="editorHeading" tabindex="-1">{{ selected ? '编辑 ' + selected.display_name : '新建测试账号' }}</h2>
+        <h2 id="account-edit-title" ref="editorHeading" tabindex="-1">{{ selected ? '编辑 ' + selected.display_name : '新建' + accountLabel }}</h2>
         <p v-if="error" class="inline-message error" role="alert">{{ error }}</p>
         <div class="operations-filters">
           <label v-if="!selected">账号名<input v-model="form.username" required minlength="3" maxlength="80"
-            pattern="[a-z][a-z0-9_.\-]{2,79}" placeholder="例如 mock_editor" autocomplete="off" spellcheck="false"></label>
+            pattern="[a-z][a-z0-9_.\-]{2,79}" placeholder="例如 editor01" autocomplete="off" spellcheck="false"></label>
           <label v-else>账号名<input :value="selected.username" readonly></label>
+          <label v-if="!isMock">{{ selected ? '重设密码（留空则不变）' : '初始密码' }}
+            <input v-model="password" :required="!selected" minlength="12" maxlength="128" type="password"
+                   autocomplete="new-password" placeholder="至少 12 个字符">
+          </label>
           <label>显示名称<input v-model="form.display_name" required maxlength="100"></label>
           <label>账号状态<select v-model="form.enabled"><option :value="true">启用</option><option :value="false">停用</option></select></label>
         </div>
@@ -152,10 +161,10 @@ onMounted(() => { if (isOperator.value) void load() })
         <div class="operations-filters">
           <label>账号名或显示名称<input v-model="query" type="search" maxlength="100"></label>
           <label>筛选账号状态<select v-model="status"><option value="">全部状态</option><option value="enabled">启用</option><option value="disabled">停用</option></select></label>
-          <button ref="newButton" type="button" class="button primary" @click="edit()">新建测试账号</button>
+          <button ref="newButton" type="button" class="button primary" @click="edit()">新建{{ accountLabel }}</button>
         </div>
-        <section aria-label="测试账号列表" class="operations-results">
-          <p v-if="!rows.length">没有符合条件的测试账号。</p>
+        <section aria-label="账号列表" class="operations-results">
+          <p v-if="!rows.length">没有符合条件的账号。</p>
           <article v-for="row in rows" :key="row.id" class="operations-row access-row">
             <div><h2>{{ row.display_name }}</h2><p>{{ row.username }}</p></div>
             <div><strong>{{ row.enabled ? '启用' : '停用' }}</strong><p>{{ row.roles.map(role => managedRoleNames[role]).join('、') || '未分配角色' }} · {{ row.ip_ids.length }} 个授权 IP</p></div>

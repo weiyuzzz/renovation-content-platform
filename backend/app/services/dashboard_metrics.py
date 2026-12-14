@@ -7,9 +7,9 @@ from sqlalchemy import select
 
 from app.persistence import tables as db
 from app.services import scripting
+from app.services.observation import BEIJING_OFFSET, valid_observation
 
 DAY = timedelta(days=1)
-BEIJING_OFFSET = timedelta(hours=8)
 NODE = 7
 BASELINE_DAYS = 30
 
@@ -22,11 +22,7 @@ class TrialRules:
 
 
 def trial_views(row, now):
-    observed_at = row["observed_at"]
-    if observed_at is None or not row["published_at"] <= observed_at <= now:
-        return None
-    observed_day = (observed_at + BEIJING_OFFSET).date()
-    if observed_day - row["day"] > NODE * DAY:
+    if not valid_observation(row["published_at"], row["observed_at"], NODE, now):
         return None
     return row["views"]
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, ref } from 'vue'
-import type { Session } from '../api/workspace'
+import { environmentName, type Session } from '../api/workspace'
 
 defineProps<{ section: 'ips' | 'scripts' | 'schedule' | 'dashboard' | 'materials' | 'benchmark' | 'settings'; session: Session; signingOut: boolean; error: string }>()
 const emit = defineEmits<{ logout: [] }>()
@@ -32,7 +32,7 @@ const sections = [
               :aria-expanded="open" @click="open = !open">{{ open ? '关闭菜单' : '菜单' }}</button>
       <div class="breadcrumb" aria-label="当前位置"><span>工作台</span><span aria-hidden="true">/</span><strong>{{ sections.find(item => item.key === section)?.text }}</strong></div>
       <div class="topbar-account">
-        <span class="environment">测试环境</span>
+        <span class="environment">{{ environmentName }}</span>
         <div class="user-block">
           <strong>{{ Object.values(session.user.roles).join(' / ') }}</strong>
           <span>{{ session.user.username }}</span>

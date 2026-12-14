@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { errorMessage, roleNames, workspace, type Account, type Session } from '../api/workspace'
+import { isMock, environmentName, errorMessage, roleNames, workspace, type Account, type Session } from '../api/workspace'
 
 const emit = defineEmits<{ signIn: [session: Session] }>()
 const choices = ref<Account[]>([])
+const username = ref('')
+const password = ref('')
 const selected = ref('')
 const showMore = ref(false)
 const extraSelection = ref('')
@@ -41,19 +43,21 @@ async function toggleAccounts() {
 const extraAccounts = ref<Account[]>([])
 
 async function signIn() {
-  if (!selected.value || submitting.value) return
+  if (submitting.value || (isMock ? !selected.value : !username.value || !password.value)) return
   submitting.value = true
   error.value = ''
   try {
-    emit('signIn', await workspace.signIn(extraSelection.value || selected.value))
+    emit('signIn', isMock ? await workspace.signIn(extraSelection.value || selected.value)
+      : await workspace.login(username.value, password.value))
   } catch (failure) {
     error.value = errorMessage(failure)
   } finally {
+    password.value = ''
     submitting.value = false
   }
 }
 
-onMounted(load)
+onMounted(() => { if (isMock) void load() })
 </script>
 
 <template>
@@ -68,6 +72,11 @@ onMounted(load)
     <section class="sign-in-content">
       <form class="sign-in-form" @submit.prevent="signIn">
         <h1>登录工作台</h1>
+        <div v-if="!isMock" class="operations-form login-fields">
+          <label>账号名<input v-model.trim="username" autocomplete="username" required maxlength="80" :disabled="submitting"></label>
+          <label>密码<input v-model="password" type="password" autocomplete="current-password" required maxlength="128" :disabled="submitting"></label>
+        </div>
+        <template v-else>
         <p class="page-description">选择测试身份，查看对应的档案和操作权限。</p>
         <fieldset class="account-list" :disabled="submitting" v-if="choices.length">
           <legend class="sr-only">测试账号</legend>
@@ -96,12 +105,13 @@ onMounted(load)
           </label>
           <p v-else-if="showMore">没有其他可登录的测试账号。</p>
         </div>
+        </template>
         <p v-if="error" role="alert" class="inline-message error">{{ error }}</p>
-        <button v-if="choices.length" class="button primary sign-in-submit" type="submit" :disabled="submitting || !selected">
+        <button v-if="!isMock || choices.length" class="button primary sign-in-submit" type="submit" :disabled="submitting || (isMock && !selected)">
           {{ submitting ? '正在登录…' : '进入工作台' }}
         </button>
         <button v-else-if="!loading" class="button secondary" type="button" @click="load">重新读取账号</button>
-        <p class="sign-in-note">测试环境 · 仅使用模拟数据</p>
+        <p class="sign-in-note">{{ environmentName }} · {{ isMock ? '仅使用模拟数据' : '使用独立账号登录' }}</p>
       </form>
     </section>
   </main>

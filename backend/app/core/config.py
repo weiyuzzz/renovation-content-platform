@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     db_user: str | None = None
     db_password: SecretStr | None = None
     db_name: str | None = None
+    material_directory: Path | None = None
     mock_material_directory: Path | None = None
     mock_session_key: SecretStr | None = None
     ffmpeg_binary: str = "ffmpeg"
@@ -28,6 +29,10 @@ class Settings(BaseSettings):
     minio_access_key: SecretStr | None = None
     minio_secret_key: SecretStr | None = None
     minio_bucket: str | None = None
+
+    @property
+    def media_path(self) -> Path | None:
+        return self.mock_media_path if self.enable_mock_data else self.material_directory
 
     @property
     def mock_media_path(self) -> Path | None:
@@ -52,6 +57,8 @@ class Settings(BaseSettings):
     def validate_startup(self, *, preview_database: URL | None = None) -> None:
         env = self.environment
         protected = env in {"production", "staging"}
+        if self.material_directory and (self.enable_mock_data or protected):
+            raise RuntimeError("Local account storage is only available in isolated development or testing.")
         if protected:
             if "environment" not in self.model_fields_set:
                 raise RuntimeError("Set APP_ENVIRONMENT explicitly before starting staging or production.")

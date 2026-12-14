@@ -135,6 +135,11 @@ def test_competitor_mock_and_manual_import(client, data_engine):
         assert dataset_counts(cx)["benchmark_video"] == 201
 
 
+def playback_at(fixture, day):
+    published = datetime.fromisoformat(fixture["entry"]["published_at"])
+    return {**fixture["playback"], "observed_at": (published + timedelta(days=day)).isoformat()}
+
+
 def test_manual_douyin_publication_and_playback(client, data_engine):
     fixture = load_fixture("publication.json")
     candidate = client.get(f"{BASE}/schedule-candidates", headers=OPERATOR).json()["items"][0]
@@ -165,7 +170,7 @@ def test_manual_douyin_publication_and_playback(client, data_engine):
 
     playback_url = f"{BASE}/published-videos/{publication.json()['id']}/metrics"
     for milestone in (1, 3, 7):
-        playback = client.put(f"{playback_url}/{milestone}", headers=OPERATOR, json=fixture["playback"])
+        playback = client.put(f"{playback_url}/{milestone}", headers=OPERATOR, json=playback_at(fixture, milestone))
         assert playback.json()["milestone"] == milestone
     assert client.put(f"{playback_url}/1", headers=OPERATOR, json=fixture["playback"]).json()["replayed"]
     assert client.put(f"{playback_url}/2", headers=OPERATOR, json=fixture["playback"]).status_code == 422
@@ -382,8 +387,8 @@ def test_workspace_publication_and_playback(client, data_engine):
     assert video["video"]["source"] == "manual"
     playback_url = f"{root}/published-videos/{posted.json()['id']}/metrics"
     for day in (1, 3, 7):
-        assert client.put(f"{playback_url}/{day}", headers=operator, json=fixture["playback"]).status_code == 200
-    corrected = {**fixture["playback"], "views": "9223372036854775807", "completion_rate": "0.00001"}
+        assert client.put(f"{playback_url}/{day}", headers=operator, json=playback_at(fixture, day)).status_code == 200
+    corrected = {**playback_at(fixture, 7), "views": "9223372036854775807", "completion_rate": "0.00001"}
     assert client.put(f"{playback_url}/7", headers=operator, json=corrected).status_code == 200
     assert client.put(f"{playback_url}/7", headers=operator, json=corrected).json()["replayed"]
     first, third, seventh = [item["snapshot"] for item in client.get(url).json()["metrics"]]
@@ -421,13 +426,13 @@ def test_dashboard_filters_by_beijing_plan_and_publication_days(client, data_eng
         cx.execute(update(db.video).where(db.video.c.id == first_video).values(published_at=datetime(2026, 7, 2, 16)))
         cx.execute(update(db.metric).where(
             db.metric.c.video_id == first_video, db.metric.c.milestone == 1,
-        ).values(views=0))
+        ).values(views=0, observed_at=datetime(2026, 7, 3, 16)))
         cx.execute(update(db.metric).where(
             db.metric.c.video_id == first_video, db.metric.c.milestone == 3,
         ).values(views=None))
         cx.execute(update(db.metric).where(
             db.metric.c.video_id.in_((first_video, second_video)), db.metric.c.milestone == 7,
-        ).values(views=(1 << 63) - 1))
+        ).values(views=(1 << 63) - 1, observed_at=datetime(2026, 7, 10, 4)))
 
     operator = client.post(f"{root}/auth/login", json={"account_id": fixture_id("user", 1)})
     assert operator.status_code == 200
@@ -975,12 +980,12 @@ def test_migrated_draft_reaches_dashboard_through_review_and_publication(client)
     assert published.status_code == 201
     for day, views in ((1, "0"), (3, "12"), (7, "34")):
         response = client.put(f"{root}/published-videos/{published.json()['id']}/metrics/{day}",
-                              headers=operator, json={**fixture["playback"], "views": views})
+                              headers=operator, json={**playback_at(fixture, day), "views": views})
         assert response.status_code == 200
 
     workspace_login(client, 2)
     report = client.get(f"{root}/dashboard", params={
-        "start": "2026-12-07", "end": "2026-12-13", "ip_id": script["ip_id"],
+        "start": "2026-11-30", "end": "2026-12-13", "ip_id": script["ip_id"],
     }).json()
     item, = [row for row in report["items"] if row["plan_id"] == plan_id]
     assert item["playback"] == {"1": {"views": "0"}, "3": {"views": "12"}, "7": {"views": "34"}}

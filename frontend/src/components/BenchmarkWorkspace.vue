@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isMock } from '../api/workspace'
 import { computed, onMounted, ref } from 'vue'
 import { ApiError, errorMessage, request, write, type Session } from '../api/workspace'
 import { sourceNames, chinaTime, type IpOption, type DataSource } from '../api/operations'
@@ -201,7 +202,7 @@ onMounted(() => run(async () => {
 
     <template v-if="view === 'benchmark'">
       <div v-if="canImport" class="operations-actions">
-        <button type="button" class="button secondary" :disabled="busy" @click="importData('mock')">载入模拟竞品</button>
+        <button v-if="isMock" type="button" class="button secondary" :disabled="busy" @click="importData('mock')">载入模拟竞品</button>
         <button type="button" class="button secondary" :aria-expanded="showImport" aria-controls="benchmark-import"
           @click="showImport = !showImport">人工 JSON 导入</button>
       </div>
@@ -213,7 +214,7 @@ onMounted(() => run(async () => {
         <label>账号名或链接<input v-model="query" maxlength="180" type="search"></label>
         <label>来源<select v-model="source" :disabled="busy" @change="filterSource">
           <option value="">全部来源</option>
-          <option v-for="(name, key) in sourceNames" :key="key" :value="key">{{ name }}</option>
+          <option v-for="(name, key) in (isMock ? sourceNames : { manual: sourceNames.manual })" :key="key" :value="key">{{ name }}</option>
         </select></label>
         <label>对标账号<select v-model="accountId">
           <option value="">全部账号</option>

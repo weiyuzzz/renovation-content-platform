@@ -141,7 +141,7 @@ watch(selected, row => {
       </section>
       <details class="dashboard-daily dashboard-capacity-rules">
         <summary>查看试算口径</summary>
-        <p>按北京时间实际发布日归属。第七日快照须在发布后至发布日期加七天的当日结束前观察。均播按播放总量除以发布条数，覆盖完整才显示。</p>
+        <p>按北京时间实际发布日归属。七日快照须在发布日后的第七个自然日观察。均播按播放总量除以发布条数，覆盖完整才显示。</p>
         <p>爆款对比同账号前 30 个自然日的七日播放中位数，至少 {{ data.breakout_min_samples }} 条且基线大于零，达到 {{ data.breakout_multiplier }} 倍触发。仅采用发布时已有观察值。</p>
         <p>日环比对比相邻自然日，偏离达到 ±{{ data.alert_threshold_pct }}% 时提示。发布日结束后才比较条数。七日播放要求两日观察窗口结束且回填完整。</p>
       </details>

@@ -30,12 +30,25 @@ def import_one(connection, actor, provider, namespace, kind, key, payload, table
 
 
 def feishu_ip(connection, actor, ip_key):
+    if actor.seed_namespace is None:
+        # The normalized import format is portable between isolated databases.
+        profile = connection.execute(select(db.ip.c.id, db.ip.c.canonical_name).where(
+            db.ip.c.canonical_name == ip_key, db.ip.c.seed_namespace.is_(None),
+        )).first()
+        return profile.id if profile and profile.canonical_name == ip_key else None
     reference = find_ref(connection, actor, "feishu", "fixture-ip", "ip", ip_key)
     if reference is None:
         return None
     return connection.scalar(select(db.ip.c.id).where(
         db.ip.c.id == reference["internal_id"], db.ip.c.seed_namespace == actor.seed_namespace,
     ))
+
+
+def script_payload(row, ip_id, actor):
+    payload = row.model_dump(mode="json")
+    if actor.seed_namespace is None:
+        payload["ip_key"] = ip_id
+    return payload
 
 
 def preflight_feishu(connection, actor, records, namespace):
@@ -56,6 +69,10 @@ def preflight_feishu(connection, actor, records, namespace):
                 for issue in error.errors(include_input=False)
             ]
             continue
+        for field in ("source_key", "ip_key", "title"):
+            value = getattr(row, field)
+            if not value.strip() or (field != "title" and value.strip() != value):
+                result["issues"].append({"field": field, "code": "INVALID_TEXT"})
         validated.append(row)
         result["source_key"] = row.source_key
         ip_id = feishu_ip(connection, actor, row.ip_key)
@@ -65,7 +82,7 @@ def preflight_feishu(connection, actor, records, namespace):
             result["issues"].append({"field": "source_key", "code": "DUPLICATE_SOURCE_KEY"})
         if ip_id is None:
             result["issues"].append({"field": "ip_key", "code": "UNKNOWN_IP_KEY"})
-        if existing and existing["payload_hash"] != payload_hash(row.model_dump(mode="json")):
+        if existing and existing["payload_hash"] != payload_hash(script_payload(row, ip_id, actor)):
             result["issues"].append({"field": "source_key", "code": "IMPORT_CONFLICT"})
         result["status"] = "error" if result["issues"] else "skipped" if existing else "ready"
 
@@ -87,10 +104,10 @@ def import_feishu(connection, actor, records: list[FeishuScript], *, namespace="
     for row in records:
         ip_id = feishu_ip(connection, actor, row.ip_key)
         if ip_id is None:
-            raise DomainError(422, "UNKNOWN_IP_KEY", f"找不到测试 IP 映射：{row.ip_key}")
+            raise DomainError(422, "UNKNOWN_IP_KEY", f"找不到 IP 映射：{row.ip_key}")
         _, inserted = import_one(
             connection, actor, "feishu", namespace, "script", row.source_key,
-            row.model_dump(mode="json"), db.script, {
+            script_payload(row, ip_id, actor), db.script, {
                 "ip_id": ip_id, "created_by": actor.id, "title": row.title,
                 "draft_content": row.content.model_dump(mode="json"),
                 "status": "draft", "revision": 1,

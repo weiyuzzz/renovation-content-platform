@@ -4,13 +4,13 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from app.api.mock import CompetitorImport, competitor
-from app.api.mock_content import content_session
+from app.external.competitor import CompetitorImport
+from app.api.access import content_session
 from app.services import benchmark, scripting
 from app.services.common import DomainError
 from app.services.imports import import_competitor
 
-router = APIRouter(prefix="/mock/workspace", tags=["Mock benchmark"])
+router = APIRouter(tags=["benchmark"])
 TopicStatus = Literal["pending", "scheduled", "discarded"]
 Source = Literal["seed", "mock", "manual"]
 Note = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
@@ -50,9 +50,14 @@ def catalog(request: Request, q: Annotated[str, Query(max_length=180)] = "", sou
 def ingest(body: CompetitorImport, request: Request):
     with content_session(request) as (connection, actor):
         actor.require_operator()
+        if body.source == "mock" and not request.app.state.is_mock:
+            raise DomainError(422, "MANUAL_ONLY", "独立工作台仅接受人工导入。")
         if (body.source == "manual") != (body.data is not None):
             raise DomainError(422, "INVALID_IMPORT_SOURCE", "人工来源需提交 JSON，模拟来源使用内置夹具。")
-        data = competitor.read_dataset() if body.data is None else body.data
+        data = body.data
+        if data is None:
+            from app.api.mock import competitor
+            data = competitor.read_dataset()
         return {"source": body.source, **import_competitor(connection, actor, data, body.source)}
 
 

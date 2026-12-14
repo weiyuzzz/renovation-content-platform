@@ -1,4 +1,4 @@
-from typing import Protocol
+from typing import Literal, Protocol
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
@@ -34,3 +34,9 @@ class CompetitorDataset(BaseModel):
 
 class CompetitorReader(Protocol):
     def read_dataset(self) -> CompetitorDataset: ...
+
+
+class CompetitorImport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source: Literal["mock", "manual"] = "mock"
+    data: CompetitorDataset | None = None
