@@ -256,7 +256,7 @@ RC1 · 登记发布接受可选布尔 advertise，默认 false。详情 video.ad
 
 | 操作 | 约束及结果 |
 | --- | --- |
-| GET 根路径 | available 仅表示配置齐备。script_id 为本库样例，logs 为本人最近 10 条计数及错误码。 |
+| GET 根路径 | available 表示当前可发起只读尝试，平台权限仍待验证。script_id 为本库样例，logs 为本人最近 10 条计数及错误码。 |
 | POST /demo | confirmed 必须为布尔真。一个事务生成固定离线样例，返回 script_id、notice 和 replayed。重复请求不再写业务数据。 |
 | GET /{provider}/template | provider 为 feishu 或 douyin。返回带 UTF-8 BOM 的空 CSV 模板。 |
 | POST /{provider}/preview | mode=file 默认，提交原始文件，飞书 table 参数默认 personal。mode=online 由服务端只读请求固定平台地址。返回 items、ready、blocked、more、ticket。预检无业务写入。 |
@@ -280,3 +280,17 @@ RC1 · 登记发布接受可选布尔 advertise，默认 false。详情 video.ad
 | POST /performance/export | 同一老板、范围及归因，带 ticket 和 confirmed=true。确认凭证有效 300 秒，绑定报表内容及账号，一次使用，失效或重放 409。返回三页 XLSX。生成与审计同事务。 |
 
 所有金额按十进制计算，接口使用字符串，零分母返回 null。更正仅改演练统计，不触发外部支付、退款或广告写入。
+
+## V2.0 Beta 2 · G21–G23
+
+沿用 G14–G16 的路由前缀、操盘手登录及 CSRF 约束。provider 仅允许 feishu、douyin。GET 根路径新增 channels 和 health。每个平台提供 mode（startup、mock、oauth、off、expired）、remaining 秒数、busy、startup、oauth 及 available。health 含本人最近 24 小时失败数 failures、free_mb 和 low_disk。仅登录时的操盘手能查看本人接入日志。
+
+| 请求 | 数据与约束 |
+| --- | --- |
+| POST /{provider}/authorize | simulate 必须是布尔值。返回 url。模拟始终走站内回调，网页授权仅允许同源试用启动器的固定回环地址。 |
+| POST /{provider}/complete | state、code。取消时 code 传空串。一次性校验登录会话、平台与 5 分钟有效期，返回 mode。过期、重放、撤销为 409，拒绝为 422，换取授权失败为 502。 |
+| POST /{provider}/disconnect | confirmed 为 true。禁用本次登录在该平台的读取，作废待回调状态和同步预检。不会在平台端撤权。 |
+| POST /{provider}/preview | 新增 mode=mock，仅模拟连接允许。failure=none、once、always 控制失败注入，线上及文件只允许 none。返回 attempts。同步互斥冲突 409，暂时不可用重试耗尽 503。 |
+| POST /wecom/events | confirmed 为 true，scenario 为 first、return、missing 或 conflict。只接受场景，不接收第三方原文。返回 result 为 created、merged 或 replayed。缺字段 422，来源冲突、未建立样例或样例号码占用 409。 |
+
+预检限手动触发，一次请求同步执行，网络读取不持数据库事务。每次读取前及签发票据前复核权限和连接版本。每次写入复核会话、授权版本与批次摘要。文件不依赖平台授权。状态接口不会触发第三方调用。

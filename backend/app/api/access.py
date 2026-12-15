@@ -111,6 +111,8 @@ def login(body: Login, request: Request, response: Response):
                 old = request.cookies.get(COOKIE)
                 if old:
                     expired = expired | (sessions.c.token_hash == fingerprint(request, old))
+                    if hasattr(request.app.state, "trial_sessions"):
+                        request.app.state.trial_sessions.logout(fingerprint(request, old))
                 connection.execute(delete(sessions).where(expired))
                 key = add(connection, sessions, actor, user_id=actor.id, token_hash=fingerprint(request, token),
                           csrf_token=csrf, expires_at=timestamp + LIFETIME)
@@ -141,6 +143,8 @@ def logout(request: Request):
         actor, _, row = workspace_session(request, connection, write=True)
         connection.execute(delete(db.user_session).where(db.user_session.c.id == row["id"]))
         audit(connection, actor, "workspace.sign_out", "user_session", row["id"])
+        if hasattr(request.app.state, "trial_sessions"):
+            request.app.state.trial_sessions.logout(row["token_hash"])
     response = Response(status_code=204)
     response.delete_cookie(COOKIE, path=PATH)
     return response

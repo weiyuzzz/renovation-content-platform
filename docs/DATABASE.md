@@ -156,3 +156,9 @@ lead.import 只记录统计数，单条接触沿用 lead.touch。lead.export_mas
 - 首次签约将 signing_owner 写入加密档案，值为当时负责人账号 ID 或 null。缺字段表示历史未记录。移交不改，退出签约清除。密钥轮换整体重封装该档案，不持久化明文成交金额或销售业绩副本。
 - spend_correction 使用 spend_id、actor_id 外键以及唯一 (spend_id, revision)，每次追加一份完整指标和枚举原因。原 campaign_spend 不变，行修订从 1 递增。写入锁定原行，检查当前修订，同事务记录 spend.correct。读取使用 effective_spend.current 的统一投影。已有更正时拒绝删除该表回退。
 - growth.export 审计主键为服务端签发的一次性 UUID。只记录账号、时间、日期范围和归因方式，报表内容和票据不写入审计。
+
+## V2.0 Beta 2 · G21–G24
+
+数据库仍为 20261217_growth_beta。无新表或 MySQL 迁移。接入任务复用 audit 的 trial 记录，按操盘手查看最近 10 条及近 24 小时失败计数。仅记录动作、计数、结果类别、尝试次数与错误码。授权码、令牌与回调状态均不入库。试用包只运行单进程，用户授权存进程内存，凭据不随升级迁移。
+
+企微模拟按企业和事件 ID 摘要登记 external_ref（trial / wecom / lead_touch）。同一事件的映射计划、来源、日期和合成外部联系人摘要冲突时拒绝覆盖。号码查重、加密和触点新增由原业务事务完成。停机升级复制库文件、客资密钥和 private，复核 user_account、script、material、sales_lead、lead_touch、ad_campaign、campaign_spend 数量。只清理副本 user_session。

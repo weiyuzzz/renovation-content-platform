@@ -90,7 +90,7 @@ onMounted(() => run())
 
 <template>
   <section class="content-area growth">
-    <header><h1>投放与客资</h1><p class="page-description">V2.0 Beta 1 · 独立演练，预警仅在站内显示，不操作广告平台</p></header>
+    <header><h1>投放与客资</h1><p class="page-description">V2.0 Beta 2 · 独立演练，预警仅在站内显示，不操作广告平台</p></header>
     <form class="directory-surface growth-form" @submit.prevent="run()">
       <label>统计开始<input type="date" v-model="start" required></label>
       <label>统计结束<input type="date" v-model="end" :min="start" required></label>

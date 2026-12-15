@@ -144,3 +144,16 @@ V1.2 · tests/test_growth.py 使用两个成片验证首末触、手机号去重
 - frontend 执行 `npm ci` 和 `npm run build` 通过。隔离 Mock 和独立账号环境分别执行 HTTP 冒烟、Chromium workspace.mjs 及 account.mjs，另使用新打包目录启动 seeds.trial 并再次通过 account.mjs。桌面、390 和 360 像素宽场景核对逾期筛选、签约退出待办、预算超额 0.01 元、原始行回看、操盘手权限与老板导出。
 - MySQL 8.4.13 隔离库验证 `python -m alembic upgrade head`、`current --check-heads`、降至 20261211_material_tags 后再升级至 20261217_growth_beta，另核对离线 SQL。演练签约归属、预算、消耗更正和报表导出，执行密钥轮换、逻辑备份及独立库恢复，复核签约额 8100.15 元、真实获客成本 1000.01 元和一个预算预警。未在已更正的库执行降级。
 - 甲方真实数据、正式审批和业绩制度、真实开放平台、微信及企微真机、Windows 本机启动均未验收。CI 结果按对应提交的 Actions 与 PR 记录核对。
+
+## V2.0 Beta 2 · G21–G24
+
+| 用例 | 本地结果 |
+| --- | --- |
+| G21 授权 | 模拟飞书、抖音跳转与回调通过。两平台替身验证换码及带令牌只读请求。跨平台、跨登录、回调重放、拒绝、超时、过期均拒绝。登出清理本机连接。 |
+| G22 同步 | 同平台并发、读取中断开、已断开票据写入验证通过。第一次超时后重读成功，连续失败最多 3 次，错误码与次数可见。360 像素宽下完成授权、重试、告警和断开，无横向溢出。 |
+| G23 企微 | 先生成完整样例，再重复推送首次和回访，最终 2 位客资、3 次接触（含原样例）。缺失字段和同事件冲突被拦截。 |
+| G24 升级 | 用 39fb7fc 源码初始化含签约的 Beta 1 库，再运行新版 `python -m seeds.trial --upgrade-from ... --directory ... --install-only`。旧库和密钥 SHA-256 未变，副本保留 1 份脚本和 1 位客资，原账号登录后能读取样例。错误密钥、目录冲突、日志和符号链接均拒绝。 |
+
+- backend 执行 `python -m pytest -q` 通过 116 项，`python -m pytest -qs tests/volume_rehearsal.py` 通过 2 项。10 万条合成客资首页中位 81.5 ms，待联系第 2400 页 192.4 ms，月末触归因 417.1 ms。SQLite 单机结果仅供回归。
+- frontend 执行 `npm ci`、`npm run build` 通过。HTTP smoke、Chromium 的 workspace.mjs 和 account.mjs、package-trial.py 打包后独立启动并重跑 account.mjs 通过。Docker Compose 默认及 assets、queue 配置校验通过。整栈与恢复以对应提交的 GitHub Actions 为准。
+- 未在生产环境执行。未验证 Windows 启动、微信与企业微信真机、平台真实授权和回调、外部消息、广告扣费、甲方真实数据和正式投产。

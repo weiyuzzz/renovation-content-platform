@@ -160,3 +160,43 @@ def demo(conn, actor, settings):
         signed_on=DAY + timedelta(days=4), revision=lead["revision"]), vault)
     store_ref(conn, actor, *DEMO_REF, script, payload_hash({"version": 1}))
     return dict(script_id=script, notice=notice, replayed=False)
+
+
+def callback(conn, actor, settings, scenario):
+    """Synthetic events can only target the existing demo chain."""
+    from app.external.wecom import WeComContact
+
+    saved = find_ref(conn, actor, *DEMO_REF)
+    plan = conn.scalar(select(db.campaign.c.id).join(db.video).join(db.plan).join(db.version).where(
+        db.version.c.script_id == saved["internal_id"], db.video.c.source == "mock",
+        db.campaign.c.name == "【模拟】工地走访 · 本地推")) if saved else None
+    if not plan:
+        raise DomainError(409, "CHAIN_REQUIRED", "请先生成全流程样例，并保留原投放计划。")
+    repeat = scenario == "return"
+    row = WeComContact(corp_id="mock-corp", external_userid="synthetic-02",
+                       event_id="visit-2" if repeat else "visit-1",
+                       occurred_at=datetime(2025, 9, 22 if repeat else 21, 12, tzinfo=BEIJING),
+                       phone=None if scenario == "missing" else "13900000089", name="模拟回访",
+                       source="私信" if repeat or scenario == "conflict" else "表单")
+    event, data = external_preview.contact_entry(row, {(row.corp_id, row.event_id): UUID(plan)})
+    digest = payload_hash(dict(plan=plan, source=row.source, day=str(data.day), user=row.external_userid))
+    ref = ("trial", "wecom", "lead_touch")
+    prior = find_ref(conn, actor, *ref, event)
+    if prior:
+        if prior["payload_hash"] != digest:
+            raise DomainError(409, "EVENT_CONFLICT", "同一事件内容发生变化，已拒绝覆盖。")
+        return "replayed"
+    if scenario == "conflict":
+        raise DomainError(409, "FIRST_REQUIRED", "请先模拟首次到访。")
+    vault = leads.Vault(settings, conn)
+    existing = conn.scalar(select(db.lead.c.id).where(db.lead.c.phone_digest == vault.digest(data.phone)))
+    if repeat:
+        first = find_ref(conn, actor, *ref, payload_hash(dict(provider="wecom", corp=row.corp_id, event="visit-1")))
+        if not first or not existing or conn.scalar(select(db.touch.c.lead_id).where(
+                db.touch.c.id == first["internal_id"])) != existing:
+            raise DomainError(409, "FIRST_REQUIRED", "请先模拟首次到访并核对样例归属。")
+    elif existing:
+        raise DomainError(409, "DEMO_COLLISION", "样例号码已占用，请改用新演练目录。")
+    _, touch = leads.capture_touch(conn, actor, data, vault)
+    store_ref(conn, actor, *ref, event, touch, digest)
+    return "merged" if repeat else "created"
