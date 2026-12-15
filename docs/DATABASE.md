@@ -114,3 +114,55 @@ erDiagram
 user_account 新增 failed_attempts 与 blocked_until。独立密码使用随机盐和 scrypt，哈希写入原 password_hash。新增 user_session，关联 user_id，保存 token_hash、csrf_token、expires_at 和通用元数据。账号角色变更与会话撤销同事务。mock_workspace_session 保留供测试。换绑保留 platform_account 原记录，published_video.platform_account_id 不变。导入沿用 external_ref 唯一约束。
 
 RC1 · advertising_request 以 video_id 唯一关联成片，requested_by 指向操作账号。
+
+二期 · ad_campaign 计划名唯一，按 video_id 关联成片。campaign_spend 按计划和日唯一。金额用定点小数。
+
+二期 · sales_lead 使用带密钥的手机号摘要唯一去重，客户信息加密，阶段和签约日期支持统计。lead_touch 按 lead_id 和 sequence 唯一，保存接触日期、来源、成片与可选计划。
+
+## 20261215_growth_ledger（V2 独立库）
+
+上接 20261215_leads。以下关联均复用内部 ID，时间为 UTC。升级前保留独立备份，禁止对 V1 库运行。降级会丢失批次、负责人和跟进历史等新增信息。
+
+| 结构 | 约束与迁移行为 |
+|---|---|
+| ad_campaign | revision 从 1 起，status 默认 active。可编辑 area、budget、starts、ends、status。名称仍唯一。 |
+| spend_batch | 每个成功批次保存 actor_id、file_hash（SHA-256）、created_at。无原始文件、文件名或单元格副本。 |
+| campaign_spend | batch_id 外键、row_no 为 Excel 行号，组合唯一。升级前两列均为空。保留计划与日期唯一约束。 |
+| sales_lead | assignee_id 可空，关联 user_account，新增负责人、创建时间与 ID 联合索引。signed_revision 为签约可参与归因的最大触点序号，旧签约取升级时 revision。 |
+| lead_follow | lead_id、revision 组合唯一，actor_id 为登录账号，details 用同库 Fernet 加密保存本次跟进快照。仅追加，旧客资不虚构历史。 |
+
+## G07–G09 离线导入与审计
+
+本批未改表，迁移头仍为 20261215_growth_ledger。每个新增接触与 external_ref 同一事务提交。provider 为 lead_xlsx，namespace 为 offline-v1，object_type 为 lead_touch，internal_id 指向触点主键。external_id 与 payload_hash 分别为来源号和规范化行内容的带密钥摘要，使用不同前缀。保留唯一约束，避免文件改名、重新排序或并发写入形成重复触点。不存工作簿、原始行或明文事件号。演练密钥需随库独立备份，轮换须同时处理手机号和导入映射。若未来不能重建来源摘要，需保留旧索引密钥或重新核对来源。
+
+lead.import 只记录统计数，单条接触沿用 lead.touch。lead.export_masked 使用服务端签发的一次性随机事件 ID 作为审计主键。生成工作簿前先在同一事务写审计，重用该确认会触发主键冲突。审计含操作者、时间、数量、脱敏标识及内部客资 ID，不保存确认票据、姓名、电话和文件。记录的是服务端生成结果，不能证明浏览器已保存。
+
+## 20261216_lead_rotation · V2 隔离库
+
+- `ix_touch_history(lead_id, day, sequence)` 支持按客户和接触顺序分页。客资列表简版只统计当前页的触点数量。
+- `lead_key_rotation` 为库级维护记录。generation 是递增整数主键，profiles 和 followups 记录本次重写的档案及跟进条数，created_at 记入库时间。仅最新代的 wrapped_index 保存由新 Fernet 密钥加密的 32 字节查重密钥，旧代清空该列。数据库不存明文主密钥。
+- 无轮换记录时兼容从原密钥派生索引。发生轮换后读取最新代，解密失败或首条电话摘要不匹配则拒绝访问。索引仍用于手机号、来源号和源行摘要，保持历史导入可重放。仅轮换加密密钥不能解决索引密钥泄露。
+- 业务密文重写、代次登记和会话撤销共用事务。Mock 只处理带 seed_namespace 的表，维护记录不参与样本重置。已轮换的库拒绝直接降级，离线生成降级 SQL 也会拒绝。回退须同时恢复轮换前备份与其配套密钥。
+
+## G14–G16 接入演练
+
+无新迁移。仅独立 SQLite。飞书沿用 external_ref 的 table- 加表标识 SHA-256 和记录 ID 去重。抖音按原账号与作品外部键匹配，video_metric_snapshot.source 标出 trial_file 或 trial_online。合成成片及播放来源为 mock。离线流程用 trial/chain-v1/script/home-tour 保存完成标记。新建的样例 IP、脚本、成片、投放、消耗、客资、触点和标记同事务提交。失败时单独记录 trial 错误码。
+
+预检内容由进程临时密钥加密并校验完整性，凭证仅在浏览器内存中短暂停留。数据库不保存平台凭据、原始文件或预检凭证。个人脚本及指标确认后在演练库中保存，目录须由本人管理。不得同步至生产。
+
+## 20261217_growth_beta · V2 Beta 1
+
+- sales_lead.due_at 是可查询的 UTC 秒级到期时间，按 (due_at, id) 索引。原 next_at 仍在加密档案与跟进快照中。reminder_pending 标记待重建的历史记录。迁移不读取密钥。升级后本地演练启动器或独立库命令 `python -m app.index_reminders` 在受控进程中分批读取旧密文，失败回滚。不得将新索引字段视为加密字段。
+- 首次签约将 signing_owner 写入加密档案，值为当时负责人账号 ID 或 null。缺字段表示历史未记录。移交不改，退出签约清除。密钥轮换整体重封装该档案，不持久化明文成交金额或销售业绩副本。
+- spend_correction 使用 spend_id、actor_id 外键以及唯一 (spend_id, revision)，每次追加一份完整指标和枚举原因。原 campaign_spend 不变，行修订从 1 递增。写入锁定原行，检查当前修订，同事务记录 spend.correct。读取使用 effective_spend.current 的统一投影。已有更正时拒绝删除该表回退。
+- growth.export 审计主键为服务端签发的一次性 UUID。只记录账号、时间、日期范围和归因方式，报表内容和票据不写入审计。
+
+## V2.0 Beta 2 · G21–G24
+
+数据库仍为 20261217_growth_beta。无新表或 MySQL 迁移。接入任务复用 audit 的 trial 记录，按操盘手查看最近 10 条及近 24 小时失败计数。仅记录动作、计数、结果类别、尝试次数与错误码。授权码、令牌与回调状态均不入库。试用包只运行单进程，用户授权存进程内存，凭据不随升级迁移。
+
+企微模拟按企业和事件 ID 摘要登记 external_ref（trial / wecom / lead_touch）。同一事件的映射计划、来源、日期和合成外部联系人摘要冲突时拒绝覆盖。号码查重、加密和触点新增由原业务事务完成。停机升级复制库文件、客资密钥和 private，复核 user_account、script、material、sales_lead、lead_touch、ad_campaign、campaign_spend 数量。只清理副本 user_session。
+
+## G25–G26 收尾
+
+无表结构变更。新增 trial.{provider}.schedule 和 trial.{provider}.scheduled 审计动作。会话任务不持久化，数据库只保留操作和预检摘要。停服恢复核验增加 lead_follow 数量与逐条解密。--verify-backup 与 --upgrade-from 互斥，前者仅在临时副本执行相同恢复流程。

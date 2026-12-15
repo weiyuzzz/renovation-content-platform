@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     environment: Literal["production", "staging", "development", "testing"] = "production"
     enable_mock_data: bool = False
     check_database: bool = True
+    lead_key: SecretStr | None = None
     db_host: str | None = None
     db_port: int = Field(default=3306, ge=1, le=65535)
     db_user: str | None = None

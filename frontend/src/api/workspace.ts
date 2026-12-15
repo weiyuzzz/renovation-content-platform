@@ -1,3 +1,5 @@
+export let connectionsEnabled = false
+export let growthEnabled = false
 export let isMock = false
 export let environmentName = ''
 let base = ''
@@ -7,6 +9,8 @@ export async function loadRuntime() {
   if (!response.ok) throw new Error('Runtime unavailable')
   const runtime = await response.json()
   if (!['mock', 'account'].includes(runtime.mode)) throw new Error('Unknown workspace')
+  growthEnabled = runtime.growth === true
+  connectionsEnabled = growthEnabled && runtime.connections === true
   isMock = runtime.mode === 'mock'
   base = isMock ? '/api/v1/mock/workspace' : '/api/v1/workspace'
   environmentName = isMock ? '测试环境' : runtime.environment === 'production' ? '正式环境'
@@ -24,7 +28,7 @@ export interface Account {
 }
 
 export interface Session {
-  user: Omit<Account, 'role'> & { roles: Partial<Record<Role, string>> }
+  user: Omit<Account, 'role'> & { roles: Partial<Record<Role | "advertiser" | "lead_staff", string>> }
   csrf_token: string
 }
 
@@ -59,14 +63,13 @@ export class ApiError extends Error {
   }
 }
 
-export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+async function send(path: string, options: RequestInit): Promise<Response> {
   const response = await fetch(base + path, {
     ...options,
     headers: { Accept: 'application/json', ...options.headers },
     signal: options.signal ?? AbortSignal.timeout(10000),
     cache: 'no-store',
   })
-  if (response.status === 204) return undefined as T
   if (!response.ok) {
     const payload = await response.json().catch(() => null)
     const message = typeof payload?.error?.message === 'string'
@@ -76,6 +79,16 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
         : '请求失败，请稍后重试。'
     throw new ApiError(response.status, message, payload)
   }
+  return response
+}
+
+export async function download(path: string, options: RequestInit): Promise<Blob> {
+  return (await send(path, options)).blob()
+}
+
+export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const response = await send(path, options)
+  if (response.status === 204) return undefined as T
   return await response.json() as T
 }
 

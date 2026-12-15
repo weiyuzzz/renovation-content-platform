@@ -42,8 +42,10 @@ def transaction(request, *, exclusive=False):
         raise DomainError(503, "DATABASE_UNAVAILABLE", "工作台数据库尚未连接。")
     try:
         with engine.begin() as connection:
-            if exclusive and connection.dialect.name == "sqlite":
-                connection.exec_driver_sql("BEGIN IMMEDIATE")
+            growth = request.url.path.startswith(PATH + "/growth/")
+            if (exclusive or growth) and connection.dialect.name == "sqlite":
+                # Directory, grants and totals must be read from the same snapshot.
+                connection.exec_driver_sql("BEGIN IMMEDIATE" if exclusive or request.method != "GET" else "BEGIN")
             # Serialize grant changes, including the last-operator check, against active requests.
             marker = connection.scalar(select(db.role.c.id).where(
                 db.role.c.code == "operator", db.role.c.seed_namespace.is_(None),
@@ -68,7 +70,11 @@ def workspace_session(request, connection, *, write=False):
         raise DomainError(401, "SESSION_REQUIRED", "请重新登录。")
     if write and not compare_digest(row["csrf_token"].encode(), request.headers.get("X-CSRF-Token", "").encode()):
         raise DomainError(403, "CSRF_REQUIRED", "请求校验失败，请刷新后重试。")
-    actor, user = load_identity(connection, row["user_id"], None)
+    actor, user = load_identity(connection, row["user_id"], None, growth=request.app.state.growth)
+    if not actor.roles.intersection({"operator", "author", "owner"}) and not request.url.path.startswith(
+        (PATH + "/growth/", PATH + "/auth/")
+    ):
+        raise DomainError(403, "LIMITED_ROLE", "该账号只能访问已授权的二期模块。")
     return actor, user, row
 
 
@@ -96,7 +102,7 @@ def login(body: Login, request: Request, response: Response):
         valid = verify_password(body.password.get_secret_value(), account["password_hash"] if account else None)
         if account and account["enabled"] and not blocked:
             if valid:
-                actor, user = load_identity(connection, account["id"], None)
+                actor, user = load_identity(connection, account["id"], None, growth=request.app.state.growth)
                 connection.execute(update(db.user).where(db.user.c.id == actor.id).values(
                     failed_attempts=0, blocked_until=None))
                 token, csrf = token_urlsafe(32), token_urlsafe(32)
@@ -105,6 +111,8 @@ def login(body: Login, request: Request, response: Response):
                 old = request.cookies.get(COOKIE)
                 if old:
                     expired = expired | (sessions.c.token_hash == fingerprint(request, old))
+                    if hasattr(request.app.state, "trial_sessions"):
+                        request.app.state.trial_sessions.logout(fingerprint(request, old))
                 connection.execute(delete(sessions).where(expired))
                 key = add(connection, sessions, actor, user_id=actor.id, token_hash=fingerprint(request, token),
                           csrf_token=csrf, expires_at=timestamp + LIFETIME)
@@ -135,6 +143,8 @@ def logout(request: Request):
         actor, _, row = workspace_session(request, connection, write=True)
         connection.execute(delete(db.user_session).where(db.user_session.c.id == row["id"]))
         audit(connection, actor, "workspace.sign_out", "user_session", row["id"])
+        if hasattr(request.app.state, "trial_sessions"):
+            request.app.state.trial_sessions.logout(row["token_hash"])
     response = Response(status_code=204)
     response.delete_cookie(COOKIE, path=PATH)
     return response

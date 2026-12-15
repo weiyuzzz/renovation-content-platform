@@ -1,5 +1,9 @@
 # 家装多 IP 内容投放管理平台
 
+[V2.0 Beta 2 个人试用与接入指南](docs/PERSONAL-TRIAL.md) · 本机演练飞书脚本、抖音播放、巨量消耗及企微客资。
+[V3 开发准备与验收范围](docs/V3-PLAN.md) · 当前试用包未启用 AI。
+
+二期请使用独立目录，先阅读 [投放与客资演练](docs/GROWTH.md)。
 V1.0 RC3 隔离演练请先阅读 [候选版说明](docs/RELEASE-V1.md) 和 [独立账号启动步骤](docs/ACCOUNT-REHEARSAL.md)。
 
 P0 已支持 Mock 工作台及独立账号工作台。优先阅读 [零外部依赖的账号演练、CSV 转换与切换指南](docs/ACCOUNT-REHEARSAL.md)。正式环境接入和验收仍需核对实际样本、权限与部署配置。

@@ -7,7 +7,7 @@ const base = process.env.P0_BROWSER_URL ?? 'http://127.0.0.1:5173'
 const artifacts = process.env.P0_BROWSER_ARTIFACTS
 const username = 'mock_browser_' + Date.now()
 const displayName = '【测试】浏览器编导'
-const browser = await chromium.launch()
+const browser = await chromium.launch({ executablePath: process.env.P0_CHROMIUM })
 const desktop = await browser.newContext({ viewport: { width: 1440, height: 900 } })
 const mobile = await browser.newContext({ ...devices['iPhone 13'], defaultBrowserType: 'chromium' })
 

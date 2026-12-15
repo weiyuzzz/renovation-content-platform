@@ -1,6 +1,6 @@
 from sqlalchemy import (
-    JSON, BigInteger, Boolean, CheckConstraint, Column, DateTime, ForeignKey,
-    Integer, Numeric, String, Table, Text, UniqueConstraint, func, true,
+    JSON, BigInteger, Boolean, CheckConstraint, Column, Date, DateTime, ForeignKey,
+    Index, Integer, Numeric, String, Table, Text, UniqueConstraint, false, func, true,
 )
 
 from sqlalchemy.dialects import mysql
@@ -180,4 +180,60 @@ audit = scoped_table(
 ad_request = scoped_table(
     "advertising_request", parent("video_id", "published_video"),
     parent("requested_by", "user_account"), UniqueConstraint("video_id"),
+)
+
+campaign = scoped_table(
+    "ad_campaign", parent("video_id", "published_video"), field("name", 120), field("platform", 20),
+    Column("revision", Integer, nullable=False, server_default="1"),
+    Column("status", String(16), nullable=False, server_default="active"),
+    field("area", 100), Column("budget", Numeric(14, 2), nullable=False),
+    Column("starts", Date, nullable=False), Column("ends", Date, nullable=False), UniqueConstraint("name"),
+)
+spend_batch = scoped_table("spend_batch", parent("actor_id", "user_account"), field("file_hash", 64))
+spend = scoped_table(
+    "campaign_spend", parent("campaign_id", "ad_campaign"), Column("day", Date, nullable=False, index=True),
+    Column("cost", Numeric(14, 2), nullable=False), Column("impressions", Integer, nullable=False),
+    Column("clicks", Integer, nullable=False), Column("forms", Integer, nullable=False),
+    parent("batch_id", "spend_batch", nullable=True), Column("row_no", Integer),
+    Index("uq_spend_batch_row", "batch_id", "row_no", unique=True),
+    UniqueConstraint("campaign_id", "day"),
+)
+
+spend_correction = scoped_table(
+    "spend_correction", parent("spend_id", "campaign_spend"), parent("actor_id", "user_account"),
+    Column("revision", Integer, nullable=False), field("reason", 32),
+    Column("cost", Numeric(14, 2), nullable=False), Column("impressions", Integer, nullable=False),
+    Column("clicks", Integer, nullable=False), Column("forms", Integer, nullable=False),
+    UniqueConstraint("spend_id", "revision"),
+)
+
+lead = scoped_table(
+    "sales_lead", field("phone_digest", 64), Column("details", Text, nullable=False),
+    field("stage", 16), Column("valid", Boolean, nullable=False),
+    Column("signed_on", Date, index=True), Column("revision", Integer, nullable=False),
+    parent("assignee_id", "user_account", nullable=True), Column("signed_revision", Integer),
+    Column("due_at", DateTime), Column("reminder_pending", Boolean, server_default=false(), nullable=False),
+    UniqueConstraint("phone_digest"),
+)
+touch = scoped_table(
+    "lead_touch", parent("lead_id", "sales_lead"), parent("video_id", "published_video"),
+    parent("campaign_id", "ad_campaign", nullable=True), field("source", 16),
+    Column("sequence", Integer, nullable=False), Column("day", Date, nullable=False, index=True),
+    UniqueConstraint("lead_id", "sequence"),
+)
+Index("ix_sales_lead_stage_created", lead.c.stage, lead.c.created_at, lead.c.id)
+Index("ix_lead_due", lead.c.due_at, lead.c.id)
+Index("ix_lead_assignee", lead.c.assignee_id, lead.c.created_at, lead.c.id)
+follow = scoped_table(
+    "lead_follow", parent("actor_id", "user_account"), parent("lead_id", "sales_lead"),
+    Column("revision", Integer, nullable=False), Column("details", Text, nullable=False),
+    UniqueConstraint("lead_id", "revision"),
+)
+
+Index("ix_touch_history", touch.c.lead_id, touch.c.day, touch.c.sequence)
+lead_rotation = Table(
+    "lead_key_rotation", metadata, Column("generation", Integer, primary_key=True, autoincrement=False),
+    Column("wrapped_index", Text), Column("profiles", Integer, nullable=False),
+    Column("followups", Integer, nullable=False),
+    Column("created_at", DateTime, server_default=func.now(), nullable=False),
 )

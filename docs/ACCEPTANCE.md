@@ -88,3 +88,78 @@ RC1 · 2026-12-14，backend 下 python -m pytest -q 64 通过，frontend 下 npm
 RC2 · python -m seeds.benchmark，2400 篇脚本、100 条发布，10 次 SQLite 服务计时列表中位 13.8 ms、看板中位 19.5 ms。非真实并发、网络或首屏指标。模拟 mysqldump 测试失败退出、GPG 加解密、校验与 30 天清理。版本管理单测使用替身。
 
 RC3 · python -m pytest -q 67 通过，npm run build 通过。Chromium 1440 和 390 宽度执行 node frontend/tests/account.mjs，独立账号单 IP 演练发布 1 条，播放各节点 100、300、700 与输入一致，全程未调用 Mock。不代表微信真机或甲方数据验收。
+
+V1.1 · tests/test_growth.py 验证跨计划 30.12 元、4 表单的账号日成本 7.53 元，检查非法金额、冲突及回滚。前端构建通过。
+
+V1.2 · tests/test_growth.py 使用两个成片验证首末触、手机号去重、签约、跨角色、脱敏及审计。frontend/tests/account.mjs 以手机视口验证从投放占位到签约及归因。
+
+二期容量 · backend 下 python -m pytest -qs tests/volume_rehearsal.py，10 个计划 × 31 天共 310 条，合计 17053.10 元、1705 张表单，重复导入返回 409。10 万合成客资，SQLite TestClient 五次请求中位耗时，阶段筛选首屏 27.2 ms，第 2400 页 162.2 ms，末触归因 552.4 ms。仅代表本地样本，不含真实并发、网络和页面渲染。
+
+## 2026-12-14 · V1 基线复验与 V2 G03–G06
+
+环境为 Linux、Python 3.12、Node 24、系统 Chromium、独立临时 SQLite 和合成数据。没有使用真实客户资料或外部平台。
+
+- main 72c11e9 独立工作树下 python -m pytest -q 67 项通过；npm ci --offline、npm run build、HTTP smoke 与 node frontend/tests/account.mjs 通过。二期接手时 e6a3892 的后端 70 项通过。
+- 本批 backend 下 python -m pytest -q 76 项通过，含测试文件 test_growth.py 的 9 项。覆盖预检无写入、行号和公式、重复及并发导入、计划修订和缩期保护、分配撤回、脱敏搜索、历史加密、四维归因、签约后倒填以及已有数据降级再升级。
+- python -m pytest -qs tests/volume_rehearsal.py 通过。10 个计划 31 天合计 310 行，17053.10 元、1705 张表单。10 万合成客资，TestClient 串行 5 次中位数为列表首页 49.5 ms、阶段筛选 28.1 ms、筛选第 2400 页 164.5 ms、末触归因 426.8 ms。无网络、真机或并发结论。
+- frontend 下 npm ci、npm run build 通过。根目录 node scripts/smoke.mjs、node frontend/tests/workspace.mjs 和 node frontend/tests/account.mjs 均通过。双模式隔离，独立账号的 390 px 视口演练签约、历史、手机号查找、暂停、预检确认、明细和按计划归因。30.12 元、4 表单、1 有效线索对应 7.53 元和 30.12 元。操盘手页面无真实获客成本。
+- SQLite 备份恢复后校验外键、完整性、8 张表和两类密文解密。Alembic MySQL 离线升级与本批降级 SQL 生成通过。默认及 assets+queue Compose 配置解析通过。本机两个 Compose 脚本在构建 FFmpeg 依赖时因磁盘不足失败，另起 MySQL 容器未就绪。MinIO 和完整 Compose 恢复仍待验证。
+
+### 7923c34 · MySQL 8.4.13 补验
+
+从 mysql:8.4 镜像提取程序，在 Linux 本机的独立临时目录初始化，仅监听回环地址。使用 testing 配置、随机凭据、独立加密密钥与合成资料。以下均在此临时实例完成。
+
+1. 空库执行 `python -m alembic upgrade head` 及 `python -m alembic current --check-heads`。降到 20261211_material_tags 后重新升级，两次均为 20261215_growth_ledger。
+2. 临时测试驱动将 test_growth 的初始化指向本机独立测试库，复用 test_account_draft_to_dashboard_and_rebind、test_spend_preview_revalidation_and_ledger、test_assignment_search_and_history 的断言，通过。仅上述场景在 MySQL 实测。
+3. 用 `mysqldump --single-transaction --no-tablespaces --set-gtid-purged=OFF` 逻辑导出并恢复到另一个空测试库，清除恢复库会话。核对消耗 2 行共 5.01 元，使用同一演练密钥解密客资档案和 2 条跟进快照成功，恢复库会话为空。实例已停止。此演练未涉及生产库、对象卷或生产备份密钥。
+
+## 2026-12-14 · V2 G07–G09
+
+- backend 下 `python -m pytest -q` 通过 84 项。新增 8 项覆盖同来源重放与冲突、文件及客资变化、错误行、权限、一次性脱敏导出、并发重复提交、漏斗跨期、预警精度及签约回查。500 行同一号码写入 1 人和 500 个触点，重放跳过 500 行，501 行拒绝。
+- `python -m pytest -qs tests/volume_rehearsal.py` 专项通过。31 天 310 条消耗，10 万合成客资。SQLite TestClient 五次中位数为首屏 37.5 ms、阶段筛选 30.4 ms、筛选第 2400 页 163.1 ms、末触归因 429.4 ms。没有真实网络和持续并发负载。
+- frontend 下 `npm ci`、`npm run build` 通过。独立账号及 Mock 分别连接全新演练目录，执行 `node scripts/smoke.mjs` 和相应的 `node frontend/tests/account.mjs`、`node frontend/tests/workspace.mjs`。Chromium 通过，390 px 视口覆盖客资合并、二次确认下载、日成本提示、漏斗及脚本成交查询。未测真机微信及企微。
+- 本机临时 MySQL 8.4.13 实例分别执行 `python -m alembic upgrade head`、`python -m alembic current --check-heads`、`python -m alembic downgrade 20261211_material_tags` 和再次升级核对。独立库通过同群签约、导入重放、脚本回查和导出。使用同一操盘手的两个独立会话并发提交同一预检文件以及同一导出票据，两组分别得到一次 200 和一次 409。
+- 同实例 mysqldump 单事务恢复到空库，清空恢复库会话，核对加密档案、1 条跟进快照、4 条来源映射和 2 行消耗合计 5.01 元。以上均为合成样本，未访问生产库、广告账号或甲方真实数据。
+
+## V2 G10–G13 · 稳定性与只读合同
+
+- backend 执行 `python -m pytest -q --tb=short` 通过 95 项。含分页前后金额和归因核对、触点跨页撤权、移交与跟进竞争、导入预检后撤权、加密密钥连续两次轮换、错误密钥及损坏快照回滚、轮换库拒绝降级、外部 DTO 与模拟响应测试。首次回归暴露的 Mock 初始化误读维护表和归因排序问题均已修复。
+- `python -m pytest -qs tests/volume_rehearsal.py` 通过 2 项。10 万合成客资，SQLite TestClient 每项串行 5 次中位数为首页 48.9 ms、阶段筛选 38.3 ms、筛选第 2400 页 153.9 ms、末触归因 452.5 ms。独立大目录样本含 5002 个计划、2001 条成片、单客 2001 次接触。目录首页 22.3 ms、尾页 214.8 ms、简版客资列表 7.7 ms、触点尾页 9.8 ms。未测试目标并发与真实网络。
+- frontend 执行 `npm ci`、`npm run build` 通过。独立账号和 Mock 分别运行 `node scripts/smoke.mjs`、`node frontend/tests/account.mjs` 或 `node frontend/tests/workspace.mjs`。Chromium 360、390 和 1440 像素宽度核对目录翻页、待填筛选、接触历史及原有工作台路径。无微信和企微真机结论。
+- 独立 MySQL 8.4.13 从空库执行 `python -m alembic upgrade head` 及 `python -m alembic current --check-heads`，降到 20261211_material_tags 后重新升级至 20261216_lead_rotation。移交与跟进并发只有一方成功。先核对 22 个有消耗的计划，再加入一条归属其他计划的客资。归因分别为 22 组和 23 组，消耗均为 253.00 元。两会话重复导入及重复导出均仅一次成功。
+- 另一独立 MySQL 样本执行 `python -m app.rotate_leads`，处理 1 条档案和 1 条跟进。使用 mysqldump 单事务备份并恢复至另一空库，清理会话后用新密钥核验档案、跟进、手机号摘要、4 条来源映射及 2 笔合计 5.01 元的消耗。未使用生产凭据或客户数据。轮换保护的是数据密文，保留查重索引密钥。
+
+## G14–G16 本机个人试用
+
+- backend 执行 `python -m pytest -q`，102 项通过。新增 7 项覆盖样例重放与签约失败回滚、环境权限、CSRF、过期会话和重复确认、空值零值与已有播放保护、文件限制、模拟两平台响应和错误脱敏。
+- `python -m pytest -qs tests/volume_rehearsal.py` 两项通过，含 10 万合成客资。当前本机第 2400 页筛选中位 145.8 ms，月度末触归因中位 422.0 ms。仅记录隔离样本。
+- frontend 执行 `npm ci` 和 `npm run build` 通过。Chromium 运行 `frontend/tests/workspace.mjs` 和 `frontend/tests/account.mjs`，两种模式均通过。桌面生成模拟链路并跳转日期，360 像素宽完成飞书文件导入和抖音防覆盖核对。
+- 使用 `python scripts/package-trial.py` 输出至新目录，运行 `python -B -m seeds.trial` 并再次完成独立账号浏览器回归。独立目录运行 `python start_trial.py`，Python 3.12 自动创建虚拟环境并安装依赖，runtime 返回 testing、growth 和 connections 均已开启。Windows 启动脚本、微信及企微真机未实测。
+- 未使用任何真实平台账号和客户数据。在线路径仅用替代响应，实际授权、样本、接口时效和上游字段需独立核对。Compose 和恢复结果按本提交的 GitHub Actions 核对。
+
+## V2.0 Beta 1 · G17–G20
+
+- backend 运行 `python -m pytest -q`，107 项通过。新增 test_beta_growth.py 五项覆盖北京时间跨日分组、客资移交后收回提醒权限、原始消耗保留与并发修订、跨期预算、老板专属字段及导出、预览失效与一次性确认、历史索引重建。
+- `python -m pytest -qs tests/volume_rehearsal.py` 两项通过。本机 10 万合成客资列表第一页中位 180.0 ms，第 2400 页阶段筛选中位 180.6 ms，月度末触归因中位 545.4 ms、最大 1078.4 ms。另含 5002 个计划、2001 条成片和单客 2001 次接触。样本不是生产并发或实际成交密文全量统计压测。
+- frontend 执行 `npm ci` 和 `npm run build` 通过。隔离 Mock 和独立账号环境分别执行 HTTP 冒烟、Chromium workspace.mjs 及 account.mjs，另使用新打包目录启动 seeds.trial 并再次通过 account.mjs。桌面、390 和 360 像素宽场景核对逾期筛选、签约退出待办、预算超额 0.01 元、原始行回看、操盘手权限与老板导出。
+- MySQL 8.4.13 隔离库验证 `python -m alembic upgrade head`、`current --check-heads`、降至 20261211_material_tags 后再升级至 20261217_growth_beta，另核对离线 SQL。演练签约归属、预算、消耗更正和报表导出，执行密钥轮换、逻辑备份及独立库恢复，复核签约额 8100.15 元、真实获客成本 1000.01 元和一个预算预警。未在已更正的库执行降级。
+- 甲方真实数据、正式审批和业绩制度、真实开放平台、微信及企微真机、Windows 本机启动均未验收。CI 结果按对应提交的 Actions 与 PR 记录核对。
+
+## V2.0 Beta 2 · G21–G24
+
+| 用例 | 本地结果 |
+| --- | --- |
+| G21 授权 | 模拟飞书、抖音跳转与回调通过。两平台替身验证换码及带令牌只读请求。跨平台、跨登录、回调重放、拒绝、超时、过期均拒绝。登出清理本机连接。 |
+| G22 同步 | 同平台并发、读取中断开、已断开票据写入验证通过。第一次超时后重读成功，连续失败最多 3 次，错误码与次数可见。360 像素宽下完成授权、重试、告警和断开，无横向溢出。 |
+| G23 企微 | 先生成完整样例，再重复推送首次和回访，最终 2 位客资、3 次接触（含原样例）。缺失字段和同事件冲突被拦截。 |
+| G24 升级 | 用 39fb7fc 源码初始化含签约的 Beta 1 库，再运行新版 `python -m seeds.trial --upgrade-from ... --directory ... --install-only`。旧库和密钥 SHA-256 未变，副本保留 1 份脚本和 1 位客资，原账号登录后能读取样例。错误密钥、目录冲突、日志和符号链接均拒绝。 |
+
+- backend 执行 `python -m pytest -q` 通过 116 项，`python -m pytest -qs tests/volume_rehearsal.py` 通过 2 项。10 万条合成客资首页中位 81.5 ms，待联系第 2400 页 192.4 ms，月末触归因 417.1 ms。SQLite 单机结果仅供回归。
+- frontend 执行 `npm ci`、`npm run build` 通过。HTTP smoke、Chromium 的 workspace.mjs 和 account.mjs、package-trial.py 打包后独立启动并重跑 account.mjs 通过。Docker Compose 默认及 assets、queue 配置校验通过。整栈与恢复以对应提交的 GitHub Actions 为准。
+- 未在生产环境执行。未验证 Windows 启动、微信与企业微信真机、平台真实授权和回调、外部消息、广告扣费、甲方真实数据和正式投产。
+
+## Beta 2 收尾 · G25–G26
+
+- 使用模拟授权，后台首次检查返回 1 条可导入，脚本数仍为零。拒绝旧授权版本、跨模式、重复开启、缺确认和缺 CSRF。连续瞬时失败共尝试 3 次后暂停，重新开启成功。在读取中停止后丢弃结果，注销会话后不再重试。360 像素视口验证开启、刷新结果、停止及后续手工预检。
+- 在 Beta 1 合成目录执行 `python -m seeds.trial --verify-backup` 成功。测试确认原库摘要不变、损坏的加密跟进记录会导致还原校验失败。
+- 本地 `python -m pytest -q` 通过 121 项，`python -m pytest -qs tests/volume_rehearsal.py` 通过 2 项。10 万条合成客资首页中位 76.8 ms，月末触归因 394.1 ms。通过 npm ci、npm run build、HTTP 冒烟、Chromium 两种登录环境与打包后的独立账号回归。沿用 G21–G24 的真实联调及正式验收限制。

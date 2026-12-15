@@ -11,11 +11,16 @@ import MaterialsLibrary from './components/MaterialsLibrary.vue'
 import BenchmarkWorkspace from './components/BenchmarkWorkspace.vue'
 import SettingsWorkspace from './components/SettingsWorkspace.vue'
 import ScheduleCalendar from './components/ScheduleCalendar.vue'
-import { loadRuntime, errorMessage, workspace, type Session } from './api/workspace'
+import GrowthWorkspace from './components/GrowthWorkspace.vue'
+import Connections from './components/Connections.vue'
+import { connectionsEnabled, growthEnabled, loadRuntime, errorMessage, workspace, type Session } from './api/workspace'
 
 const path = ref(location.pathname)
 const publicationId = computed(() => path.value.startsWith('/schedule/') ? path.value.split('/')[2] : undefined)
 const mode = computed(() => {
+  const r = session.value?.user.roles
+  if (connectionsEnabled && r?.operator && path.value === '/connections') return 'connections'
+  if (growthEnabled && (path.value === '/growth' || (r && !r.operator && !r.owner && !r.author))) return 'growth'
   if (path.value === '/benchmark' || path.value === '/topics') return 'benchmark'
   if (path.value.startsWith('/settings/')) return 'settings'
   if (path.value === '/materials') return 'materials'
@@ -88,7 +93,9 @@ onMounted(connect)
   </main>
   <LoginPage v-else-if="!session" @sign-in="signedIn" />
   <WorkspaceShell v-else :section="mode" :session="session" :signing-out="signingOut" :error="error" @logout="signOut">
-    <PublicationDetail v-if="publicationId" :plan-id="publicationId" :session="session" @session-expired="signedOut" />
+    <Connections v-if="mode === 'connections'" :session="session" @session-expired="signedOut" />
+    <GrowthWorkspace v-else-if="mode === 'growth'" :session="session" @session-expired="signedOut" />
+    <PublicationDetail v-else-if="publicationId" :plan-id="publicationId" :session="session" @session-expired="signedOut" />
     <BenchmarkWorkspace v-else-if="mode === 'benchmark'" :session="session" :view="path === '/topics' ? 'topics' : 'benchmark'" @session-expired="signedOut" />
     <SettingsWorkspace v-else-if="mode === 'settings'" :session="session" :view="settingsView" @session-expired="signedOut" />
     <OperationsDashboard v-else-if="mode === 'dashboard'" @session-expired="signedOut" />

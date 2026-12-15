@@ -32,7 +32,7 @@ npm.cmd ci
 npm.cmd run dev
 ```
 
-打开 http://127.0.0.1:5173 ，使用 `operator` 和首次设置的密码登录。数据保存在 Git 忽略的 `data/rehearsal/`，重启不会重置密码或重新写入演练数据。需要新一轮演练可另传 `--directory ../data/rehearsal-2`。该命令只用本地 SQLite，不连接 APP_DB_HOST。
+打开 http://127.0.0.1:5173 ，使用 `operator` 和首次设置的密码登录。数据保存在 Git 忽略的 `data/growth-rehearsal/`，重启不会重置密码或重新写入演练数据。需要新一轮演练可另传 `--directory ../data/growth-rehearsal-2`。该命令只用本地 SQLite，不连接 APP_DB_HOST。
 
 1. 在「系统设置 → 飞书迁移」选择 [示例文件](../tests/fixtures/draft-v1.json)，运行预检。首次可导入 1 条，再次预检应显示 1 条已存在。
 2. 进入「用户与授权」创建编导并授予演练 IP 1，使用另一个浏览器会话验证只能看到该 IP。更改授权或重设密码后旧会话失效。

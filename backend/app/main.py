@@ -29,13 +29,20 @@ def create_app(settings: Settings | None = None, *, preview_database: URL | None
         url = (preview_database or config.database_url) if config.check_database else None
         engine = make_engine(url) if url is not None else None
         app.state.engine = engine
+        worker = None
+        if hasattr(app.state, "trial_sessions"):
+            from app.services.trial_worker import Worker
+            worker = Worker(app.state)
+            worker.start()
         try:
             yield
         finally:
+            if worker:
+                worker.stop()
             if engine is not None:
                 engine.dispose()
 
-    api = FastAPI(title="家装多IP内容投放管理平台", version="1.0.0-rc.3", lifespan=lifespan)
+    api = FastAPI(title="家装多IP内容投放管理平台", version="2.0.0-beta.2", lifespan=lifespan)
     @api.middleware("http")
     async def private_workspace(request: Request, call_next):
         response = await call_next(request)
@@ -52,12 +59,23 @@ def create_app(settings: Settings | None = None, *, preview_database: URL | None
     from app.api import access, benchmark, content, material, multipart, profiles, settings as settings_api, users
 
     is_mock = mock_data_allowed(config)
+    api.state.growth = not is_mock and config.environment in ("development", "testing")
+    if api.state.growth:
+        from app.api import growth
+        api.include_router(growth.router, prefix=access.PATH)
+    connections_enabled = (api.state.growth and config.environment == "testing"
+                           and getattr(config, "connection_lab", False)
+                           and config.database_url.get_backend_name() == "sqlite")
+    if connections_enabled:
+        from app.api import connections
+        connections.install(api, access.PATH)
     api.state.is_mock = is_mock
     api.state.mode = "mock" if is_mock else "account"
 
     @api.get("/api/v1/runtime")
     def runtime():
-        return JSONResponse({"mode": api.state.mode, "environment": config.environment},
+        return JSONResponse({"mode": api.state.mode, "environment": config.environment, "growth": api.state.growth,
+                             "connections": connections_enabled},
                             headers={"Cache-Control": "no-store"})
 
     @api.exception_handler(DomainError)

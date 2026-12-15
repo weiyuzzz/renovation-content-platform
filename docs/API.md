@@ -198,3 +198,105 @@ GET /api/v1/runtime 仅返回 mode（mock 或 account）和 environment。账号
 IP、脚本、合规、排期、发布、看板、素材、用户、对标、选题和审计沿用工作台相对路径。独立模式对标导入仅接受 manual。GET /migration/feishu/sample 下载空模板。POST /migration/feishu/preflight 接受 draft-v1、source_table 与 records，返回逐行校验和 preview_hash。POST /migration/feishu/apply 提交同一批次和 preview_hash，重新校验。冲突行或未知 IP 导致整批拒绝，内容或 IP 映射变化须重新预检。详见 [演练指南](ACCOUNT-REHEARSAL.md)。
 
 RC1 · 登记发布接受可选布尔 advertise，默认 false。详情 video.ad_request_id 表示是否创建投放占位。
+
+二期 · /growth/campaigns GET 查询 start/end 闭区间、POST 创建计划。GET /growth/template 提供 Excel 模板，POST /growth/spend 上传原始 xlsx，写操作携带 CSRF。
+
+二期 · /growth/leads GET 按 stage 和 page 列出，POST 登记来源，PUT /growth/leads/{id} 按 revision 更新跟进，POST /growth/leads/{id}/phone 授权查看号码。GET /growth/attribution 按 start、end、model=first 或 last 汇总。
+
+## V2 演练 G03–G06
+
+仅独立账号 development/testing。相对前缀 `/api/v1/workspace/growth`，所有非 GET 需会话和 X-CSRF-Token。日期闭区间最多 366 天。列表翻页从 1 起，每页 20 条，以 more 判断是否有下一页。金额为十进制字符串，成本分母零返回 null。
+
+| 方法与路径 | 请求与响应 |
+|---|---|
+| GET /campaigns | start、end。成片目录增加 ip_id、ip_name、script_id、version_id、version_no。投放台账返回 can_edit、revision、status。纯客资角色只取可选来源。 |
+| PUT /campaigns/{id} | area、budget、starts、ends、status（active/paused/ended）、expected_revision。返回新 revision，旧版本或日期排除历史消耗返回 409。 |
+| POST /spend/preflight | 原始 xlsx，返回 preview_hash、ready、可用行 total、errors 数组（row、message），不写库。工作簿结构错误 422，超过 1 MB 返回 413。 |
+| POST /spend | 同一文件，页面传 X-Preview-Hash 校验操作者、文件和计划版本，变化返回 409。兼容旧客户端直接上传，始终重验权限及所有行。冲突 409，数据错误 422，成功返回 created、batch_id。 |
+| GET /spend | start、end，可选 campaign_id、batch_id、page。默认明细含计划、日期、指标及原行号；batches=true 按当前范围分批返回批次、时间、行数、计划数、消耗、表单与加权成本。旧记录归入无批次组。 |
+| GET /leads、POST /leads/search | stage、valid 组合筛选。GET 支持 page，POST 用 JSON 的 phone 精确查找，不进 URL。结果仍脱敏。操盘手可见 staff 分配候选。 |
+| PUT /leads/{id}/assignment | 仅操盘手，传 revision、assignee_id（null 取消），检查启用、客资角色和全部来源 IP，冲突 409。 |
+| GET /leads/{id}/history | page，返回加密快照的授权展示字段，按修订倒序。查找、历史、跟进、号码查看遵循同一范围。 |
+| GET /attribution | start、end、model=first/last，dimension=video（默认）/ip/account/campaign。每行以对应维度的 *_id 标识，无计划时 campaign_id 为 null。仅老板响应含 acquisition_cost。 |
+
+投放读写和负责人范围见 [决策记录](DECISIONS.md)。导入审计 spend.import 关联 spend_batch；campaign.edit、lead.assign、lead.follow 和 lead.phone_view 可查元数据，不暴露 Excel 原文、手机号或跟进快照。
+
+## V2 演练 G07–G09
+
+仍使用上述工作台前缀、会话和 CSRF 规则。预检和确认分别验证账号及权限。
+
+| 接口 | 数据合同 |
+|---|---|
+| GET /leads/template | 操盘手或客资人员下载单页 xlsx。表头为手机号、姓名、意向楼盘、意向工艺、来源类型、接触日期、计划名、来源记录号。楼盘与工艺可空，来源记录号使用文本。 |
+| POST /leads/import/preflight | 原始 xlsx，1 至 500 行、最多 1 MB。返回 created 新客数、merged 新增到已有档案的触点数、skipped 重放行数、errors 行号与原因、preview_hash。预检不入账。 |
+| POST /leads/import | 同一文件及必填 X-Preview-Hash。校验当前身份、文件、计划、客资修订及未处理来源集合。缺摘要或已变化返回 409，行错误返回 422，任一失败整批回滚。成功返回 created、merged、skipped。 |
+| POST /leads/export/preview | 仅操盘手。JSON 传 ids 数组，1 至 20 个不同客资 UUID。返回 count 和 5 分钟一次性 ticket。 |
+| POST /leads/export | 原 ids、ticket 与布尔 confirmed=true。重验权限、选集及修订，失效或重复使用返回 409。成功返回禁止缓存的 xlsx，仅含掩码手机号、阶段和有效性。 |
+| GET /campaigns | 投放汇总增加 trend，按日返回 day、cost、forms、form_cost、alert。未录入日的四项指标为 null。可选 form_limit 为大于零、最多两位小数的元金额。未填或无表单时 alert 为 null。 |
+| GET /attribution | 新增 funnel，contacts、valid、signed 对应同一批去重接触、当前有效和其中同期签约的人数。valid_percent、signed_percent 分别为有效率和有效到签约的百分数（两位小数字符串，零分母为 null）。 |
+| GET /scripts/{id}/deals | 仅操盘手。model=first/last，page 从 1 起。跨版本核对全部签约，返回 items、more。每项含 title、version_no、video_id、plan、day、signed_on、lead_id，不返回客户资料、金额和成本。 |
+
+## V2 演练 G10–G13
+
+前缀仍为 `/api/v1/workspace/growth`。本批更改 Alpha 目录和归因列表的默认返回量，使用方须按翻页标志继续取数。所有页号从 1 起，每页最多 20 条。对每次请求重新计算当前授权范围。
+
+| 接口 | 查询与响应 |
+|---|---|
+| GET /campaigns | 新增独立的 plan_page、video_page，plan_q 检索计划名，video_q 检索标题、IP、账号或成片编号。两个搜索词上限各 120 字，按字面匹配。pending=true 只取勾选投放且还没有计划的成片。返回 plan_page、video_page、plan_more、video_more。成片含 planned。 |
+| GET /campaigns 的投放视图 | linked_videos 补足当前计划页引用而不在当前成片页的成片，daily 增加 handle。目录筛选不改变周期内授权范围的 total、daily 和 trend。纯客资账号不返回消耗或预算。 |
+| GET /attribution | 新增 page、more 和分组 label。优先签约数、去重接触数、消耗降序，然后按维度 ID 升序。total 和 funnel 在分页之前计算，包含仅有线索或仅有消耗的分组。 |
+| GET /leads 与 POST /leads/search | 工作台传 compact=true，返回 touch_count，不带 touches。为兼容旧客户端，省略时仍含触点数组。 |
+| GET /leads/{id}/touches | 按 page 查看接触明细，按日期和同日录入顺序升序。返回 items 和 more，行含 day、source、video_id、label、campaign。仅有内容读取权限的老板或操盘手角色附带 script_id。移交后原负责人无权读取时返回 404。 |
+
+离线密钥轮换和平台样例均无 HTTP 入口。外部字段和限制见 [映射表](DATA-MAPPING.md)，维护步骤见 [演练说明](GROWTH.md)。
+
+## G14–G16 本机平台接入
+
+仅在专用 testing SQLite 独立账号演练中，`GET /api/v1/runtime` 返回 `connections=true`。其余环境不注册以下路由。相对路径为 `/api/v1/workspace/growth/connections`。操盘手登录，POST 带 X-CSRF-Token。返回禁止缓存。
+
+| 操作 | 约束及结果 |
+| --- | --- |
+| GET 根路径 | available 表示当前可发起只读尝试，平台权限仍待验证。script_id 为本库样例，logs 为本人最近 10 条计数及错误码。 |
+| POST /demo | confirmed 必须为布尔真。一个事务生成固定离线样例，返回 script_id、notice 和 replayed。重复请求不再写业务数据。 |
+| GET /{provider}/template | provider 为 feishu 或 douyin。返回带 UTF-8 BOM 的空 CSV 模板。 |
+| POST /{provider}/preview | mode=file 默认，提交原始文件，飞书 table 参数默认 personal。mode=online 由服务端只读请求固定平台地址。返回 items、ready、blocked、more、ticket。预检无业务写入。 |
+| POST /apply | 提交 confirmed 为真及 ticket。绑定当前会话，5 分钟内有效，进程重启失效。重新校验授权和整批预检摘要，变更或重放返回 409，成功返回 created。 |
+
+上传 ≤1,000,000 字节，至多 100 条。文件过大 413，格式错误 422，授权参数不齐 409，平台读取失败 502。只返回本地错误摘要，不透传上游正文。目录、开关和试用步骤见 [个人试用](PERSONAL-TRIAL.md)。
+
+## V2.0 Beta 1 · G17–G20
+
+沿用独立工作台 /api/v1/workspace/growth，写请求必须带当前会话 X-CSRF-Token。非授权角色拒绝，预发布与生产不挂载。
+
+| 路由 | 合同 |
+| --- | --- |
+| GET /leads 与 POST /leads/search | 可选 reminder 为 overdue、today、later、unset。返回 as_of、reminders 四类计数和 pending、行级 reminder。只统计当前授权且符合其他查询条件的在跟进客户。 |
+| GET /campaigns | budget_pct 为 1–100 整数，默认 100。alerts_only 仅筛选目录。投放视图返回 budget_pct、budget_alerts 和计划的 lifetime_cost、remaining、budget_alert。纯客资人员无预算字段，禁止按预警筛选。 |
+| GET /spend | 明细增加 revision，0 表示原始行。有效金额及数量取最新更正，保留原批次及行号。 |
+| GET /spend/{id}/corrections | 沿用消耗可见范围，返回 original 和按修订倒序的 items，包含原因及时间。 |
+| POST /spend/{id}/corrections | 仅操盘手。expected_revision、cost、impressions、clicks、forms、reason 及 confirmed=true。原因限定报表修订、录入错误、重复计费冲正。返回新 revision，冲突 409，未确认、值非法或无变化 422。 |
+| GET /performance | 仅老板和操盘手。start、end、model（first 默认或 last）。返回 current、previous、对照日期与 people 业绩。仅老板另有 total、ips 和 funnel，含真实获客成本。 |
+| POST /performance/preview | 仅老板，传 start、end、model。返回 ticket、ips 和 people 数量、deals 及 amount。 |
+| POST /performance/export | 同一老板、范围及归因，带 ticket 和 confirmed=true。确认凭证有效 300 秒，绑定报表内容及账号，一次使用，失效或重放 409。返回三页 XLSX。生成与审计同事务。 |
+
+所有金额按十进制计算，接口使用字符串，零分母返回 null。更正仅改演练统计，不触发外部支付、退款或广告写入。
+
+## V2.0 Beta 2 · G21–G23
+
+沿用 G14–G16 的路由前缀、操盘手登录及 CSRF 约束。provider 仅允许 feishu、douyin。GET 根路径新增 channels 和 health。每个平台提供 mode（startup、mock、oauth、off、expired）、remaining 秒数、busy、startup、oauth 及 available。health 含本人最近 24 小时失败数 failures、free_mb 和 low_disk。仅登录时的操盘手能查看本人接入日志。
+
+| 请求 | 数据与约束 |
+| --- | --- |
+| POST /{provider}/authorize | simulate 必须是布尔值。返回 url。模拟始终走站内回调，网页授权仅允许同源试用启动器的固定回环地址。 |
+| POST /{provider}/complete | state、code。取消时 code 传空串。一次性校验登录会话、平台与 5 分钟有效期，返回 mode。过期、重放、撤销为 409，拒绝为 422，换取授权失败为 502。 |
+| POST /{provider}/disconnect | confirmed 为 true。禁用本次登录在该平台的读取，作废待回调状态和同步预检。不会在平台端撤权。 |
+| POST /{provider}/preview | 新增 mode=mock，仅模拟连接允许。failure=none、once、always 控制失败注入，线上及文件只允许 none。返回 attempts。同步互斥冲突 409，暂时不可用重试耗尽 503。 |
+| POST /wecom/events | confirmed 为 true，scenario 为 first、return、missing 或 conflict。只接受场景，不接收第三方原文。返回 result 为 created、merged 或 replayed。缺字段 422，来源冲突、未建立样例或样例号码占用 409。 |
+
+预检限手动触发，一次请求同步执行，网络读取不持数据库事务。每次读取前及签发票据前复核权限和连接版本。每次写入复核会话、授权版本与批次摘要。文件不依赖平台授权。状态接口不会触发第三方调用。
+
+## G25 定时预检
+
+在 G21 前缀下新增 POST /{provider}/schedule。操盘手带 CSRF，正文传 confirmed 布尔真、当前 channels 中的 grant 版本、mode（mock、oauth 或 off）、minutes（5 或 15，默认 5）。返回 active。只有与当前连接匹配的模式可开启。重复启动、授权变更、使用启动凭据均拒绝，返回 409。off 只停止任务，保留连接。暂停后可重新开启。
+
+GET 根路径的 channels 各自新增 grant 和 schedule。grant 为连接版本标识，不可用于平台鉴权。schedule 为空表示关闭，否则含 minutes、next_seconds、paused 和最近 result。成功摘要含 total、count、attempts、more、blocked，失败给出 code。后台不签发写入票据。

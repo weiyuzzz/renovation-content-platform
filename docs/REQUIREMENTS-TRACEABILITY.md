@@ -64,3 +64,11 @@
 配套工单入口：[正式 API #12](https://github.com/weiyuzzz/renovation-content-platform/issues/12)、[通用 CI #13](https://github.com/weiyuzzz/renovation-content-platform/issues/13)、[看板 #14](https://github.com/weiyuzzz/renovation-content-platform/issues/14)、[容器 #15](https://github.com/weiyuzzz/renovation-content-platform/issues/15)、[追踪 #16](https://github.com/weiyuzzz/renovation-content-platform/issues/16)、[隔离 #17](https://github.com/weiyuzzz/renovation-content-platform/issues/17)。#13 可复用 U 的已通过检查，主分支 push 门禁另行验收。#15 可引用 U 的隔离恢复证据，默认及可选 profile、服务故障和重启需核实。
 
 每次变更相关代码、接口或规则时，同步更新对应行、提交 SHA 和证据入口。记录真实环境验收时使用 [验收证据格式](ACCEPTANCE.md#证据格式)，并补齐环境、时间、样本范围、命令、结果和甲方结论。
+
+## 2026-12-14 复核
+
+main 72c11e9 和 PR #26 的 e6a3892 差异、R01–R11、N01–N07 与本批 G03–G06 的核对见 [交接评估](GROWTH-REVIEW.md)。以 [二期测试](../backend/tests/test_growth.py)、[浏览器演练](../frontend/tests/account.mjs) 和 [本轮验收记录](ACCEPTANCE.md) 复核。上文历史 PR 状态不作为重复合并依据。
+
+## V2 个人演练增强
+
+G14–G16 对应 R10、N04、N06–N07 的隔离接入准备及用户增补需求。后端见 [接入测试](../backend/tests/test_connection_trial.py)，页面见 [平台接入](../frontend/src/components/Connections.vue)。合同验证、个人文件导入与真实授权联调分列，后者仍待 Q18。
