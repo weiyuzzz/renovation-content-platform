@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { nextTick, ref } from 'vue'
-import { growthEnabled, environmentName, type Session } from '../api/workspace'
+import { connectionsEnabled, growthEnabled, environmentName, type Session } from '../api/workspace'
 
-const props = defineProps<{ section: 'growth' | 'ips' | 'scripts' | 'schedule' | 'dashboard' | 'materials' | 'benchmark' | 'settings'; session: Session; signingOut: boolean; error: string }>()
+const props = defineProps<{ section: 'connections' | 'growth' | 'ips' | 'scripts' | 'schedule' | 'dashboard' | 'materials' | 'benchmark' | 'settings'; session: Session; signingOut: boolean; error: string }>()
 const emit = defineEmits<{ logout: [] }>()
 const location = window.location
 const open = ref(false)
@@ -21,9 +21,11 @@ const sections = [
   { key: 'benchmark', text: '对标与选题', url: '/benchmark' },
   { key: 'dashboard', text: '运营看板', url: '/dashboard' },
   { key: 'growth', text: '投放与客资', url: '/growth' },
+  { key: 'connections', text: '平台接入', url: '/connections' },
   { key: 'settings', text: '系统设置', url: '/settings/words' },
 ].filter(item => {
   const r = props.session.user.roles
+  if (item.key === 'connections') return connectionsEnabled && r.operator
   return item.key === 'growth' ? growthEnabled && (r.operator || r.owner || r.advertiser || r.lead_staff)
     : r.operator || r.owner || r.author
 })

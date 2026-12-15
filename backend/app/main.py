@@ -56,12 +56,19 @@ def create_app(settings: Settings | None = None, *, preview_database: URL | None
     if api.state.growth:
         from app.api import growth
         api.include_router(growth.router, prefix=access.PATH)
+    connections_enabled = (api.state.growth and config.environment == "testing"
+                           and getattr(config, "connection_lab", False)
+                           and config.database_url.get_backend_name() == "sqlite")
+    if connections_enabled:
+        from app.api import connections
+        connections.install(api, access.PATH)
     api.state.is_mock = is_mock
     api.state.mode = "mock" if is_mock else "account"
 
     @api.get("/api/v1/runtime")
     def runtime():
-        return JSONResponse({"mode": api.state.mode, "environment": config.environment, "growth": api.state.growth},
+        return JSONResponse({"mode": api.state.mode, "environment": config.environment, "growth": api.state.growth,
+                             "connections": connections_enabled},
                             headers={"Cache-Control": "no-store"})
 
     @api.exception_handler(DomainError)

@@ -128,3 +128,11 @@ V1.2 · tests/test_growth.py 使用两个成片验证首末触、手机号去重
 - frontend 执行 `npm ci`、`npm run build` 通过。独立账号和 Mock 分别运行 `node scripts/smoke.mjs`、`node frontend/tests/account.mjs` 或 `node frontend/tests/workspace.mjs`。Chromium 360、390 和 1440 像素宽度核对目录翻页、待填筛选、接触历史及原有工作台路径。无微信和企微真机结论。
 - 独立 MySQL 8.4.13 从空库执行 `python -m alembic upgrade head` 及 `python -m alembic current --check-heads`，降到 20261211_material_tags 后重新升级至 20261216_lead_rotation。移交与跟进并发只有一方成功。先核对 22 个有消耗的计划，再加入一条归属其他计划的客资。归因分别为 22 组和 23 组，消耗均为 253.00 元。两会话重复导入及重复导出均仅一次成功。
 - 另一独立 MySQL 样本执行 `python -m app.rotate_leads`，处理 1 条档案和 1 条跟进。使用 mysqldump 单事务备份并恢复至另一空库，清理会话后用新密钥核验档案、跟进、手机号摘要、4 条来源映射及 2 笔合计 5.01 元的消耗。未使用生产凭据或客户数据。轮换保护的是数据密文，保留查重索引密钥。
+
+## G14–G16 本机个人试用
+
+- backend 执行 `python -m pytest -q`，102 项通过。新增 7 项覆盖样例重放与签约失败回滚、环境权限、CSRF、过期会话和重复确认、空值零值与已有播放保护、文件限制、模拟两平台响应和错误脱敏。
+- `python -m pytest -qs tests/volume_rehearsal.py` 两项通过，含 10 万合成客资。当前本机第 2400 页筛选中位 145.8 ms，月度末触归因中位 422.0 ms。仅记录隔离样本。
+- frontend 执行 `npm ci` 和 `npm run build` 通过。Chromium 运行 `frontend/tests/workspace.mjs` 和 `frontend/tests/account.mjs`，两种模式均通过。桌面生成模拟链路并跳转日期，360 像素宽完成飞书文件导入和抖音防覆盖核对。
+- 使用 `python scripts/package-trial.py` 输出至新目录，运行 `python -B -m seeds.trial` 并再次完成独立账号浏览器回归。独立目录运行 `python start_trial.py`，Python 3.12 自动创建虚拟环境并安装依赖，runtime 返回 testing、growth 和 connections 均已开启。Windows 启动脚本、微信及企微真机未实测。
+- 未使用任何真实平台账号和客户数据。在线路径仅用替代响应，实际授权、样本、接口时效和上游字段需独立核对。Compose 和恢复结果按本提交的 GitHub Actions 核对。

@@ -68,3 +68,7 @@
 ## 2026-12-14 复核
 
 main 72c11e9 和 PR #26 的 e6a3892 差异、R01–R11、N01–N07 与本批 G03–G06 的核对见 [交接评估](GROWTH-REVIEW.md)。以 [二期测试](../backend/tests/test_growth.py)、[浏览器演练](../frontend/tests/account.mjs) 和 [本轮验收记录](ACCEPTANCE.md) 复核。上文历史 PR 状态不作为重复合并依据。
+
+## V2 个人演练增强
+
+G14–G16 对应 R10、N04、N06–N07 的隔离接入准备及用户增补需求。后端见 [接入测试](../backend/tests/test_connection_trial.py)，页面见 [平台接入](../frontend/src/components/Connections.vue)。合同验证、个人文件导入与真实授权联调分列，后者仍待 Q18。

@@ -1,5 +1,6 @@
 """Local rehearsal of the account API. Never connects to a configured MySQL database."""
 import argparse
+from typing import ClassVar
 from os import environ
 from pathlib import Path
 from cryptography.fernet import Fernet
@@ -22,6 +23,7 @@ BACKEND = Path(__file__).resolve().parents[1]
 
 
 class Rehearsal(Settings):
+    connection_lab: ClassVar[bool] = True
     directory: Path
 
     @property

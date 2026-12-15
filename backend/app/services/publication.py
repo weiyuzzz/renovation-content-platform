@@ -76,7 +76,7 @@ def reschedule(connection, actor, plan_id, scheduled_at, revision):
     return {"id": plan_id, "revision": revision + 1}
 
 
-def register(connection, actor, plan_id: str, entry: PublicationEntry):
+def register(connection, actor, plan_id: str, entry: PublicationEntry, *, source="manual"):
     actor.require_operator()
     plan = lock_record(connection, actor, db.plan, plan_id)
     account_id = str(entry.platform_account_id)
@@ -93,7 +93,7 @@ def register(connection, actor, plan_id: str, entry: PublicationEntry):
     reference = find_ref(connection, actor, "douyin", account_id, "video", entry.external_video_id)
     if existing:
         if reference and reference["internal_id"] == existing["id"] and reference["payload_hash"] == digest:
-            return {"id": existing["id"], "source": "manual", "replayed": True}
+            return {"id": existing["id"], "source": existing["source"], "replayed": True}
         raise DomainError(409, "PUBLICATION_CONFLICT", "此排期已登记成片。")
     if reference:
         raise DomainError(409, "EXTERNAL_ID_CONFLICT", "此抖音视频 ID 已绑定其他排期。")
@@ -105,7 +105,7 @@ def register(connection, actor, plan_id: str, entry: PublicationEntry):
         raise DomainError(409, "STATE_CONFLICT", "脚本当前版本或状态不允许登记。")
     video_id = add(connection, db.video, actor, plan_id=plan_id, platform_account_id=account_id,
                    registered_by=actor.id, url=str(entry.url), published_at=utc_naive(entry.published_at),
-                   source="manual")
+                   source=source)
     store_ref(connection, actor, "douyin", account_id, "video", entry.external_video_id, video_id, digest)
     if entry.advertise:
         key = add(connection, db.ad_request, actor, video_id=video_id, requested_by=actor.id)
@@ -114,11 +114,11 @@ def register(connection, actor, plan_id: str, entry: PublicationEntry):
     transition(connection, db.plan, plan, "published")
     transition(connection, db.script, script, "published")
     audit(connection, actor, "publication.register", "published_video", video_id, ip_id=plan["ip_id"],
-          before={"plan_status": plan["status"]}, after={"plan_status": "published", "source": "manual"})
-    return {"id": video_id, "source": "manual", "replayed": False}
+          before={"plan_status": plan["status"]}, after={"plan_status": "published", "source": source})
+    return {"id": video_id, "source": source, "replayed": False}
 
 
-def record_playback(connection, actor, video_id: str, milestone: int, entry: PlaybackEntry):
+def record_playback(connection, actor, video_id: str, milestone: int, entry: PlaybackEntry, *, source="manual"):
     actor.require_operator()
     if milestone not in (1, 3, 7):
         raise DomainError(422, "INVALID_MILESTONE", "播放统计仅接受第 1、3、7 日。")
@@ -137,19 +137,19 @@ def record_playback(connection, actor, video_id: str, milestone: int, entry: Pla
     numeric_values = entry.model_dump(exclude={"observed_at"})
     if entry.completion_rate is not None:
         numeric_values["completion_rate"] = float(entry.completion_rate)
-    snapshot = {**numeric_values, "observed_at": observed_at, "recorded_by": actor.id, "source": "manual"}
+    snapshot = {**numeric_values, "observed_at": observed_at, "recorded_by": actor.id, "source": source}
     before = None
     if existing:
         before = {key: existing[key] for key in numeric_values}
         if before["completion_rate"] is not None:
             before["completion_rate"] = float(before["completion_rate"])
-        if before == numeric_values and existing["observed_at"] == observed_at and existing["source"] == "manual":
-            return {"id": existing["id"], "milestone": milestone, "source": "manual", "replayed": True}
+        if before == numeric_values and existing["observed_at"] == observed_at and existing["source"] == source:
+            return {"id": existing["id"], "milestone": milestone, "source": source, "replayed": True}
         metric_id = existing["id"]
         before["observed_at"] = existing["observed_at"].isoformat() + "Z"
         connection.execute(update(db.metric).where(db.metric.c.id == metric_id).values(**snapshot))
     else:
         metric_id = add(connection, db.metric, actor, video_id=video_id, milestone=milestone, **snapshot)
     audit(connection, actor, "playback.record", "video_metric_snapshot", metric_id, ip_id=ip_id, before=before,
-          after={**numeric_values, "observed_at": observed_at.isoformat() + "Z", "milestone": milestone})
-    return {"id": metric_id, "milestone": milestone, "source": "manual", "replayed": False}
+          after={**numeric_values, "source": source, "observed_at": observed_at.isoformat() + "Z", "milestone": milestone})
+    return {"id": metric_id, "milestone": milestone, "source": source, "replayed": False}

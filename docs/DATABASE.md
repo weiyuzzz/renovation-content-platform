@@ -143,3 +143,9 @@ lead.import 只记录统计数，单条接触沿用 lead.touch。lead.export_mas
 - `lead_key_rotation` 为库级维护记录。generation 是递增整数主键，profiles 和 followups 记录本次重写的档案及跟进条数，created_at 记入库时间。仅最新代的 wrapped_index 保存由新 Fernet 密钥加密的 32 字节查重密钥，旧代清空该列。数据库不存明文主密钥。
 - 无轮换记录时兼容从原密钥派生索引。发生轮换后读取最新代，解密失败或首条电话摘要不匹配则拒绝访问。索引仍用于手机号、来源号和源行摘要，保持历史导入可重放。仅轮换加密密钥不能解决索引密钥泄露。
 - 业务密文重写、代次登记和会话撤销共用事务。Mock 只处理带 seed_namespace 的表，维护记录不参与样本重置。已轮换的库拒绝直接降级，离线生成降级 SQL 也会拒绝。回退须同时恢复轮换前备份与其配套密钥。
+
+## G14–G16 接入演练
+
+无新迁移。仅独立 SQLite。飞书沿用 external_ref 的 table- 加表标识 SHA-256 和记录 ID 去重。抖音按原账号与作品外部键匹配，video_metric_snapshot.source 标出 trial_file 或 trial_online。合成成片及播放来源为 mock。离线流程用 trial/chain-v1/script/home-tour 保存完成标记。新建的样例 IP、脚本、成片、投放、消耗、客资、触点和标记同事务提交。失败时单独记录 trial 错误码。
+
+预检内容由进程临时密钥加密并校验完整性，凭证仅在浏览器内存中短暂停留。数据库不保存平台凭据、原始文件或预检凭证。个人脚本及指标确认后在演练库中保存，目录须由本人管理。不得同步至生产。

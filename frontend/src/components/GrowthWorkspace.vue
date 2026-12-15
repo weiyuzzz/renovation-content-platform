@@ -11,8 +11,13 @@ const roles = props.session.user.roles
 const canPlan = !!(roles.operator || roles.advertiser)
 const csrf = props.session.csrf_token
 const date = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
-const start = ref(date.slice(0, 8) + '01')
-const end = ref(date)
+const params = new URLSearchParams(location.search)
+function initialDate(key: string, fallback: string) {
+  const value = params.get(key)
+  return value && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) ? value : fallback
+}
+const start = ref(initialDate('start', date.slice(0, 8) + '01'))
+const end = ref(initialDate('end', date))
 const limit = ref('')
 const busy = ref(false)
 const error = ref('')

@@ -22,7 +22,7 @@ const statusLabels = {
   no_baseline: '前一日无发布样本', zero_baseline: '前一日为零，无法计算',
   increase: '上升预警', decrease: '下降预警',
 }
-const sourceLabels: Record<string, string> = { manual: '人工回填', seed: '模拟种子', mock: '模拟导入' }
+const sourceLabels: Record<string, string> = { trial_file: '演练文件', trial_online: '演练只读采样', manual: '人工回填', seed: '模拟种子', mock: '模拟导入' }
 
 function format(value: string) {
   const [integer = '0', fraction] = value.split('.')

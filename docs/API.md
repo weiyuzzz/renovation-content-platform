@@ -249,3 +249,17 @@ RC1 · 登记发布接受可选布尔 advertise，默认 false。详情 video.ad
 | GET /leads/{id}/touches | 按 page 查看接触明细，按日期和同日录入顺序升序。返回 items 和 more，行含 day、source、video_id、label、campaign。仅有内容读取权限的老板或操盘手角色附带 script_id。移交后原负责人无权读取时返回 404。 |
 
 离线密钥轮换和平台样例均无 HTTP 入口。外部字段和限制见 [映射表](DATA-MAPPING.md)，维护步骤见 [演练说明](GROWTH.md)。
+
+## G14–G16 本机平台接入
+
+仅在专用 testing SQLite 独立账号演练中，`GET /api/v1/runtime` 返回 `connections=true`。其余环境不注册以下路由。相对路径为 `/api/v1/workspace/growth/connections`。操盘手登录，POST 带 X-CSRF-Token。返回禁止缓存。
+
+| 操作 | 约束及结果 |
+| --- | --- |
+| GET 根路径 | available 仅表示配置齐备。script_id 为本库样例，logs 为本人最近 10 条计数及错误码。 |
+| POST /demo | confirmed 必须为布尔真。一个事务生成固定离线样例，返回 script_id、notice 和 replayed。重复请求不再写业务数据。 |
+| GET /{provider}/template | provider 为 feishu 或 douyin。返回带 UTF-8 BOM 的空 CSV 模板。 |
+| POST /{provider}/preview | mode=file 默认，提交原始文件，飞书 table 参数默认 personal。mode=online 由服务端只读请求固定平台地址。返回 items、ready、blocked、more、ticket。预检无业务写入。 |
+| POST /apply | 提交 confirmed 为真及 ticket。绑定当前会话，5 分钟内有效，进程重启失效。重新校验授权和整批预检摘要，变更或重放返回 409，成功返回 created。 |
+
+上传 ≤1,000,000 字节，至多 100 条。文件过大 413，格式错误 422，授权参数不齐 409，平台读取失败 502。只返回本地错误摘要，不透传上游正文。目录、开关和试用步骤见 [个人试用](PERSONAL-TRIAL.md)。

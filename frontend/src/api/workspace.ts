@@ -1,3 +1,4 @@
+export let connectionsEnabled = false
 export let growthEnabled = false
 export let isMock = false
 export let environmentName = ''
@@ -9,6 +10,7 @@ export async function loadRuntime() {
   const runtime = await response.json()
   if (!['mock', 'account'].includes(runtime.mode)) throw new Error('Unknown workspace')
   growthEnabled = runtime.growth === true
+  connectionsEnabled = growthEnabled && runtime.connections === true
   isMock = runtime.mode === 'mock'
   base = isMock ? '/api/v1/mock/workspace' : '/api/v1/workspace'
   environmentName = isMock ? '测试环境' : runtime.environment === 'production' ? '正式环境'
