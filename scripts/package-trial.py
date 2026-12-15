@@ -22,7 +22,7 @@ for file in files:
     out.parent.mkdir(exist_ok=True, parents=True)
     copyfile(file, out)
 (target / "README.txt").write_text(
-    "筑作 V2 Alpha 本机演练包\n解压后使用 Python 3.11 或 3.12 运行 python start_trial.py\n"
+    "筑作 V2.0 Beta 1 本机演练包\n解压后使用 Python 3.11 或 3.12 运行 python start_trial.py\n"
     "首次启动需联网安装 Python 依赖。入口 http://127.0.0.1:15152/connections  用户名 operator\n"
     "详情见 docs/PERSONAL-TRIAL.md。禁止用于生产或存放真实客户资料。\n", encoding="utf-8-sig")
 (target / "Start-Windows.cmd").write_bytes(

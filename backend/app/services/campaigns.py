@@ -5,9 +5,10 @@ from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import or_, select, true
+from sqlalchemy import BigInteger, cast, func, or_, select, true
 
 from app.persistence import tables as db
+from app.services import effective_spend
 from app.services.common import add, audit, DomainError
 from app.services.publication import lock_record
 
@@ -134,7 +135,7 @@ def video_label(row):
     return f"{row['ip_name']} · {row['handle']} · {row['title']} V{row['version_no']} · {row['id'][:8]}"
 
 
-def catalog(conn, actor, video_page, plan_page, video_q, plan_q, pending):
+def catalog(conn, actor, video_page, plan_page, video_q, plan_q, pending, budget_pct, alerts_only):
     v, c = db.video, db.campaign
     videos = video_query(actor)
     if video_q:
@@ -142,7 +143,25 @@ def catalog(conn, actor, video_page, plan_page, video_q, plan_q, pending):
             db.version.c.title, db.ip.c.canonical_name, db.platform_account.c.handle, v.c.id))))
     if pending:
         videos = videos.where(db.ad_request.c.id.is_not(None), ~videos.selected_columns.planned)
-    plans = select(c).where(c.c.seed_namespace == actor.seed_namespace, c.c.video_id.in_(video_ids(actor)))
+    scope = (c.c.seed_namespace == actor.seed_namespace, c.c.video_id.in_(video_ids(actor)))
+    plans = select(c).where(*scope)
+    summary = {}
+    if actor.roles.intersection({"operator", "owner", "advertiser"}):
+        # A budget covers the full plan. Period and directory filters never truncate usage.
+        s = effective_spend.current(actor)
+        cents = cast(func.round(s.c.cost * 100), BigInteger)
+        usage = select(s.c.campaign_id, func.sum(cents).label("used")).group_by(s.c.campaign_id).subquery()
+        source = c.outerjoin(usage, usage.c.campaign_id == c.c.id)
+        used = func.coalesce(usage.c.used, 0)
+        budget = cast(func.round(c.c.budget * 100), BigInteger)
+        alert = used * 100 >= budget * budget_pct
+        summary = dict(budget_pct=budget_pct, budget_alerts=conn.scalar(select(func.count()).select_from(
+            source).where(*scope, alert)))
+        plans = plans.add_columns(used.label("used")).select_from(source)
+        if alerts_only:
+            plans = plans.where(alert)
+    elif alerts_only:
+        raise DomainError(403, "FORBIDDEN", "无权查看预算预警。")
     if plan_q:
         plans = plans.where(c.c.name.contains(plan_q, autoescape=True))
 
@@ -153,7 +172,7 @@ def catalog(conn, actor, video_page, plan_page, video_q, plan_q, pending):
     video_rows, video_more = page(videos.order_by(v.c.published_at.desc(), v.c.id), video_page)
     plan_rows, plan_more = page(plans.order_by(c.c.name, c.c.id), plan_page)
     return dict(videos=video_rows, plans=plan_rows, video_more=video_more, plan_more=plan_more,
-                video_page=video_page, plan_page=plan_page)
+                video_page=video_page, plan_page=plan_page, **summary)
 
 
 def totals():
@@ -161,10 +180,10 @@ def totals():
 
 
 def report(conn, actor, start, end, form_limit=None, *, video_page=1, plan_page=1,
-           video_q="", plan_q="", pending=False):
+           video_q="", plan_q="", pending=False, budget_pct=100, alerts_only=False):
     require(actor, "owner", "advertiser", "lead_staff")
     check_range(start, end)
-    result = catalog(conn, actor, video_page, plan_page, video_q, plan_q, pending)
+    result = catalog(conn, actor, video_page, plan_page, video_q, plan_q, pending, budget_pct, alerts_only)
     plans = result["plans"]
     if not actor.roles.intersection({"operator", "owner", "advertiser"}):
         result["plans"] = [{k: p[k] for k in ("id", "name", "video_id")} for p in plans]
@@ -181,9 +200,11 @@ def report(conn, actor, start, end, form_limit=None, *, video_page=1, plan_page=
         p["can_edit"] = "operator" in actor.roles or (
             "advertiser" in actor.roles and parents[p["video_id"]]["ip_id"] in actor.ip_ids
         )
-        p.update(totals())
+        used = Decimal(p.pop("used")).scaleb(-2)
+        p.update(lifetime_cost=str(used), remaining=str(p["budget"] - used),
+                 budget_alert=used * 100 >= p["budget"] * budget_pct, **totals())
     # Directory filters affect selectors only. Read exactly the authorized ledger for totals.
-    s, c, v, a = db.spend, db.campaign, db.video, db.platform_account
+    s, c, v, a = effective_spend.current(actor), db.campaign, db.video, db.platform_account
     ledger = select(s.c.campaign_id, s.c.day, s.c.cost, s.c.forms, s.c.clicks, s.c.impressions,
                     v.c.platform_account_id, a.c.handle).select_from(
         s.join(c).join(v).join(a, a.c.id == v.c.platform_account_id)

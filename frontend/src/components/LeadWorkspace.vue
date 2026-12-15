@@ -1,10 +1,15 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import BusinessReport from "./BusinessReport.vue"
 import LeadTouches from "./LeadTouches.vue"
 import LeadImport from "./LeadImport.vue"
 import { download, ApiError, errorMessage, request, write, type Session } from '../api/workspace'
 
-type Lead = { assignee_id:string|null; id:string; name:string; phone:string; estate:string; craft:string; revision:number; touch_count:number;
+const reminderLabels = {overdue:'已逾期',today:'今日待跟进',later:'明日及以后',unset:'未安排'}
+type Reminder = keyof typeof reminderLabels
+const reminder = ref<Reminder | ''>('')
+const reportRevision = ref(0)
+type Lead = { reminder:Reminder|null; assignee_id:string|null; id:string; name:string; phone:string; estate:string; craft:string; revision:number; touch_count:number;
   stage:string; valid:boolean; signed_on:string|null; amount:string|null; designer:string|null; staff:string|null; next_at:string|null }
 type HistoryItem = Pick<Lead,'revision'|'stage'|'staff'|'next_at'|'valid'|'signed_on'|'amount'|'designer'> & {created_at:string}
 type Metrics = { label:string; video_id?:string; account_id?:string; ip_id?:string; campaign_id?:string|null; count:number; valid:number; deals:number; cost:string; lead_cost:string|null; acquisition_cost?:string|null }
@@ -28,7 +33,7 @@ function displayTime(value:string) {
   return new Date(value).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})
 }
 const page = ref(1)
-const leads = ref<{items:Lead[]; more:boolean; staff:{id:string;display_name:string}[]}>()
+const leads = ref<{as_of:string; reminders:Record<Reminder | "pending",number>; items:Lead[]; more:boolean; staff:{id:string;display_name:string}[]}>()
 const summary = ref<{items:Metrics[]; more:boolean; total:Metrics; funnel:{contacts:number; valid:number; signed:number; valid_percent:string|null; signed_percent:string|null}}>()
 const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
 const blank = () => ({ name:'', phone:'', estate:'', craft:'', source:'视频', ref:'', day:today })
@@ -86,6 +91,7 @@ async function exportFile() {
   notice.value = '已生成脱敏工作簿并记录审计。'
 }
 function imported() {
+  reminder.value = ''
   stage.value = valid.value = search.value = ''
   filter()
 }
@@ -104,6 +110,7 @@ async function load() {
   if (analyse) await loadStats(statsPage.value)
   if (edit) {
     const query = new URLSearchParams({compact:'true'})
+    if (reminder.value) query.set('reminder',reminder.value)
     if (stage.value) query.set('stage', stage.value)
     if (valid.value) query.set('valid', valid.value)
     leads.value = filterPhone.value
@@ -134,6 +141,7 @@ async function capture() {
   const result = await request<{merged:boolean}>('/growth/leads', write('POST', {...body, [key]:link.slice(2)}, csrf))
   notice.value = result.merged ? '相同手机号已合并，保留原资料和新来源。' : '已登记客资。'
   contact.value = blank()
+  reminder.value = ''
   stage.value = valid.value = search.value = filterPhone.value = ''
   page.value = 1
   editor.value = undefined
@@ -143,9 +151,10 @@ async function save() {
   const deal = l.stage === '签约' ? {amount:l.amount, designer:l.designer, signed_on:l.signed_on} : {}
   await request('/growth/leads/' + l.id, write('PUT', {
     stage:l.stage, revision:l.revision, staff:l.staff, valid:l.stage === '签约' || (l.stage !== '待联系' && l.valid),
-    next_at:time.value ? time.value + ':00+08:00' : null, ...deal,
+    next_at:time.value && !['签约','流失'].includes(l.stage) ? time.value + ':00+08:00' : null, ...deal,
   }, csrf))
   history.value = undefined
+  reportRevision.value++
   notice.value = '已保存跟进记录。'
   editor.value = undefined
 }
@@ -162,6 +171,7 @@ watch(() => props.generation, () => { statsPage.value=1; void run() }, {immediat
 <template>
   <p v-if="error" class="inline-message error" role="alert">{{ error }}</p>
   <p v-if="notice" class="inline-message success" role="status">{{ notice }}</p>
+  <BusinessReport v-if="analyse" :session="session" :period="period" :generation="generation" :revision="reportRevision" :model="model" @session-expired="emit('sessionExpired')" />
   <section v-if="analyse" class="directory-surface dashboard-panel">
     <h2>投放归因</h2>
     <div class="growth-form">
@@ -219,6 +229,17 @@ watch(() => props.generation, () => { statsPage.value=1; void run() }, {immediat
     </form>
     <LeadImport :csrf="csrf" @imported="imported" @session-expired="emit('sessionExpired')" />
     <h2>跟进台账</h2>
+    <p class="page-description">按北京时间核对全部待办，签约与流失不提醒。数量跟随客资筛选，与投放周期无关。</p>
+    <div v-if="leads" class="reminders" role="group" aria-label="跟进提醒">
+      <button v-for="(label,key) in reminderLabels" :key="key" :class="{late:key==='overdue' && leads.reminders[key]}"
+        :disabled="busy" :aria-pressed="reminder===key" @click="reminder=reminder===key?'':key;filter()">
+        {{ label }} <strong>{{ leads.reminders[key] }}</strong>
+      </button>
+    </div>
+    <p v-if="leads?.reminders.pending" role="alert">还有 {{ leads.reminders.pending }} 条历史客资待重建提醒索引，请联系运维核对。</p>
+    <p v-if="leads" class="page-description">截至 {{ displayTime(leads.as_of) }} · {{ reminder ? '已筛选「'+reminderLabels[reminder]+'」，再次点击可取消' : '显示全部阶段的匹配结果' }}
+      <button class="button subtle" :disabled="busy" @click="filter">刷新提醒</button>
+    </p>
     <form class="growth-form" @submit.prevent="filter">
       <label>手机号精确查找<input v-model.trim="search" type="tel" maxlength="11" autocomplete="off" pattern="1[3-9][0-9]{9}" placeholder="完整手机号"></label>
       <label>阶段筛选<select v-model="stage" :disabled="busy"><option value="">全部阶段</option>
@@ -226,7 +247,7 @@ watch(() => props.generation, () => { statsPage.value=1; void run() }, {immediat
       <label>有效性<select v-model="valid" :disabled="busy"><option value="">全部</option>
         <option value="true">有效</option><option value="false">未认定有效</option></select></label>
       <button class="button primary" :disabled="busy">查找客资</button>
-      <button type="button" class="button secondary" :disabled="busy" @click="stage=valid=search='';filter()">清空筛选</button>
+      <button type="button" class="button secondary" :disabled="busy" @click="reminder='';stage=valid=search='';filter()">清空筛选</button>
     </form>
     <p v-if="!leads?.items.length">没有匹配的客资。</p>
     <div v-if="roles.operator && leads?.items.length">
@@ -242,7 +263,9 @@ watch(() => props.generation, () => { statsPage.value=1; void run() }, {immediat
       <strong>{{ l.name }} · {{ revealed?.id === l.id ? revealed.phone : l.phone }} · {{ l.stage }}</strong>
       <button v-if="revealed?.id !== l.id" class="button subtle" :disabled="busy" @click="run(() => showPhone(l),false)">查看号码（留痕）</button>
       <button v-else class="button subtle" @click="revealed=undefined">隐藏</button>
-      <p>{{ l.estate }}　{{ l.craft }}　跟进人 {{ l.staff || '待分配' }}　下次跟进 {{ l.next_at ? new Date(l.next_at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'}) : '待定' }}</p>
+      <p>{{ l.estate }}　{{ l.craft }}　跟进人 {{ l.staff || '待分配' }}
+        <strong v-if="l.reminder" :class="{late:l.reminder==='overdue'}">{{ reminderLabels[l.reminder] }} {{ l.next_at ? displayTime(l.next_at) : '' }}</strong>
+      </p>
       <template v-if="roles.operator">
         <p>负责人 {{ leads?.staff.find(s => s.id === l.assignee_id)?.display_name || (l.assignee_id ? '账号不可用' : '待分配') }}</p>
         <button class="button subtle" @click="assignment={id:l.id,target:l.assignee_id || ''}">分配负责人</button>
@@ -276,7 +299,7 @@ watch(() => props.generation, () => { statsPage.value=1; void run() }, {immediat
         <label>跟进人<input v-model="editor.staff" required maxlength="60"></label>
         <label>跟进阶段<select v-model="editor.stage"><option v-for="s in stages" :key="s">{{ s }}</option></select></label>
         <label v-if="!['待联系','签约'].includes(editor.stage)"><span><input style="width:auto" type="checkbox" v-model="editor.valid"> 已接通且有意向</span></label>
-        <label>下次跟进（北京）<input type="datetime-local" v-model="time"></label>
+        <label v-if="!['签约','流失'].includes(editor.stage)">下次跟进（北京）<input type="datetime-local" v-model="time"></label>
         <template v-if="editor.stage === '签约'">
           <label>签约日期<input type="date" v-model="editor.signed_on" required></label>
           <label>成交金额（元）<input type="number" min="0.01" step="0.01" v-model="editor.amount" required></label>
@@ -293,6 +316,10 @@ watch(() => props.generation, () => { statsPage.value=1; void run() }, {immediat
 </template>
 
 <style scoped>
+.reminders {display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:10px;margin:14px 0}
+.reminders button {display:flex;align-items:center;justify-content:space-between;background:#f2f6f9;padding:12px;border:1px solid #dbe4ed;border-radius:6px;color:#2c465c;font-size:14px;min-height:48px}
+.reminders button strong {font-size:20px}.reminders .late,.late {color:#914112;background:#fff4e5}
+.reminders button[aria-pressed=true] {border-color:#365973;box-shadow:inset 0 0 0 1px #365973}
 .conversion {display:flex; flex-wrap:wrap; gap:8px; padding:0; list-style:none}
 .conversion li {flex:1 1 180px; padding:12px; border-left:3px solid #577995; background:#edf4f8; font-size:14px}
 .export-pick {display:inline-flex; align-items:center; min-height:44px; gap:6px; margin-right:10px}

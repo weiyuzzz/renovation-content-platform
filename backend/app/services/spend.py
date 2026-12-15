@@ -2,12 +2,13 @@
 from datetime import UTC, date
 from decimal import Decimal
 from hashlib import sha256
+from typing import Literal
 from uuid import uuid4
 
-from pydantic import Field
+from pydantic import Field, StrictBool
 from sqlalchemy import BigInteger, cast, func, select, tuple_
 
-from app.services import workbooks
+from app.services import effective_spend, workbooks
 from app.persistence import tables as db
 from app.services.campaigns import Input, check_range, ratio, require, totals, video_ids
 from app.services.common import DomainError, add, audit, payload_hash
@@ -98,7 +99,7 @@ def process(conn, actor, sheet, raw, *, preview, expected):
 def ledger(conn, actor, start, end, page, campaign_id, batch_id, *, batches):
     require(actor, "owner", "advertiser")
     check_range(start, end)
-    s, c, b = db.spend, db.campaign, db.spend_batch
+    s, c, b = effective_spend.current(actor), db.campaign, db.spend_batch
     source = s.join(c).outerjoin(b)
     filters = [
         s.c.seed_namespace == actor.seed_namespace, c.c.seed_namespace == actor.seed_namespace,
@@ -118,7 +119,7 @@ def ledger(conn, actor, start, end, page, campaign_id, batch_id, *, batches):
         ).group_by(s.c.batch_id, b.c.created_at).order_by(b.c.created_at.desc(), s.c.batch_id)
     else:
         query = select(s.c.id, s.c.day, s.c.cost, s.c.impressions, s.c.clicks, s.c.forms, s.c.batch_id,
-                       s.c.row_no, c.c.name, c.c.id.label("campaign_id")).order_by(s.c.day.desc(), c.c.name, s.c.id)
+                       s.c.row_no, s.c.revision, c.c.name, c.c.id.label("campaign_id")).order_by(s.c.day.desc(), c.c.name, s.c.id)
     rows = conn.execute(query.select_from(source).where(*filters).limit(21).offset((page - 1) * 20)).mappings().all()
     items = []
     for result in rows[:20]:
@@ -132,3 +133,60 @@ def ledger(conn, actor, start, end, page, campaign_id, batch_id, *, batches):
         row["cost"] = str(row["cost"])
         items.append(row)
     return {"items": items, "more": len(rows) > 20}
+
+
+class Correction(Input):
+    expected_revision: int = Field(ge=0)
+    reason: Literal["报表修订", "录入错误", "重复计费冲正"]
+    cost: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
+    impressions: int = Field(ge=0, le=2147483647)
+    clicks: int = Field(ge=0, le=2147483647)
+    forms: int = Field(ge=0, le=2147483647)
+    confirmed: StrictBool
+
+
+def original_row(conn, actor, key, *, lock=False):
+    s, c = db.spend, db.campaign
+    query = select(s).join(c).where(
+        s.c.id == key, s.c.seed_namespace == actor.seed_namespace, c.c.seed_namespace == actor.seed_namespace,
+        c.c.video_id.in_(video_ids(actor, write=lock)))
+    row = conn.execute(query.with_for_update() if lock else query).mappings().first()
+    if not row:
+        raise DomainError(404, "NOT_FOUND", "找不到可用的消耗记录。")
+    return row
+
+
+def snapshot(row):
+    return dict(cost=str(row["cost"]), impressions=row["impressions"], clicks=row["clicks"], forms=row["forms"])
+
+
+def corrections(conn, actor, key):
+    require(actor, "owner", "advertiser")
+    original = original_row(conn, actor, key)
+    c = db.spend_correction
+    rows = conn.execute(select(c).where(c.c.spend_id == key, c.c.seed_namespace == actor.seed_namespace)
+                        .order_by(c.c.revision.desc())).mappings()
+    return dict(original=snapshot(original), items=[
+        dict(**snapshot(row), revision=row["revision"], reason=row["reason"],
+             created_at=row["created_at"].replace(tzinfo=UTC)) for row in rows])
+
+
+def correct(conn, actor, key, body):
+    actor.require_operator()
+    original = original_row(conn, actor, key, lock=True)
+    if not body.confirmed or body.clicks > body.impressions:
+        raise DomainError(422, "CORRECTION", "请确认更正，点击不能超过曝光。")
+    c = db.spend_correction
+    latest = conn.execute(select(c).where(c.c.spend_id == key, c.c.seed_namespace == actor.seed_namespace)
+                          .order_by(c.c.revision.desc()).limit(1).with_for_update()).mappings().first()
+    if body.expected_revision != (latest["revision"] if latest else 0):
+        raise DomainError(409, "STALE", "该行已更正，请重新查询。")
+    before = latest or original
+    values = body.model_dump(include=set(effective_spend.METRICS))
+    if all(before[k] == v for k, v in values.items()):
+        raise DomainError(422, "NO_CHANGE", "指标没有变化。")
+    revision = body.expected_revision + 1
+    add(conn, c, actor, spend_id=key, actor_id=actor.id, revision=revision, reason=body.reason, **values)
+    audit(conn, actor, "spend.correct", "campaign_spend", key, before=snapshot(before),
+          after=dict(**snapshot(values), revision=revision, reason=body.reason))
+    return dict(revision=revision)

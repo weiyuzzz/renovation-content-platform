@@ -7,7 +7,7 @@ from fastapi import APIRouter, Query, Request, Response
 from starlette.concurrency import run_in_threadpool
 
 from app.api.access import content_session
-from app.services import campaigns, lead_transfer, leads, spend
+from app.services import campaigns, lead_transfer, leads, performance, spend
 from app.services.common import DomainError
 
 router = APIRouter(prefix="/growth", tags=["Offline growth rehearsal"])
@@ -17,10 +17,12 @@ router = APIRouter(prefix="/growth", tags=["Offline growth rehearsal"])
 def report(request: Request, start: date, end: date,
            plan_page: int = Query(1, ge=1, le=1000000), video_page: int = Query(1, ge=1, le=1000000),
            plan_q: str = Query("", max_length=120), video_q: str = Query("", max_length=120),
+           budget_pct: int = Query(100, ge=1, le=100), alerts_only: bool = False,
            pending: bool = False, form_limit: Decimal | None = Query(None, gt=0, max_digits=14, decimal_places=2)):
     with content_session(request) as (conn, actor):
         return campaigns.report(conn, actor, start, end, form_limit, video_page=video_page, plan_page=plan_page,
-                                video_q=video_q.strip(), plan_q=plan_q.strip(), pending=pending)
+                                video_q=video_q.strip(), plan_q=plan_q.strip(), pending=pending,
+                                budget_pct=budget_pct, alerts_only=alerts_only)
 
 
 @router.post("/campaigns", status_code=201)
@@ -120,20 +122,20 @@ async def upload_sheet(request, *, preview, contacts=False):
 
 @router.post("/leads/search")
 def search(request: Request, body: leads.PhoneSearch, stage: leads.Stage | None = None, valid: bool | None = None,
-           compact: bool = False):
-    return listing(request, stage, 1, valid, body.phone, compact=compact)
+           compact: bool = False, reminder: leads.Reminder | None = None):
+    return listing(request, stage, 1, valid, body.phone, compact=compact, reminder=reminder)
 
 
 @router.get("/leads")
 def list_leads(request: Request, stage: leads.Stage | None = None, page: int = Query(1, ge=1, le=1000000),
-               valid: bool | None = None, compact: bool = False):
-    return listing(request, stage, page, valid, compact=compact)
+               valid: bool | None = None, compact: bool = False, reminder: leads.Reminder | None = None):
+    return listing(request, stage, page, valid, compact=compact, reminder=reminder)
 
 
-def listing(request, stage, page, valid, phone=None, *, compact):
+def listing(request, stage, page, valid, phone=None, *, compact, reminder):
     with content_session(request) as (conn, actor):
         campaigns.require(actor, "lead_staff")
-        return leads.listing(conn, actor, leads.Vault(request.app.state.settings, conn), stage, page, phone, valid, compact=compact)
+        return leads.listing(conn, actor, leads.Vault(request.app.state.settings, conn), stage, page, phone, valid, compact=compact, reminder=reminder)
 
 
 @router.post("/leads")
@@ -188,3 +190,35 @@ def script_deals(request: Request, key: UUID, model: Literal["first", "last"],
                  page: int = Query(1, ge=1, le=1000000)):
     with content_session(request) as (conn, actor):
         return leads.script_deals(conn, actor, str(key), model, page)
+
+
+@router.get("/spend/{key}/corrections")
+def corrections(request: Request, key: UUID):
+    with content_session(request) as (conn, actor):
+        return spend.corrections(conn, actor, str(key))
+
+
+@router.post("/spend/{key}/corrections")
+def correct(request: Request, key: UUID, body: spend.Correction):
+    with content_session(request) as (conn, actor):
+        return spend.correct(conn, actor, str(key), body)
+
+
+@router.get("/performance")
+def overview(request: Request, start: date, end: date, model: Literal["first", "last"] = "first"):
+    with content_session(request) as (conn, actor):
+        return performance.report(conn, actor, request.app.state.settings,
+                                  performance.Period(start=start, end=end, model=model))
+
+
+@router.post("/performance/preview")
+def preview_report(request: Request, body: performance.Period):
+    with content_session(request) as (conn, actor):
+        return performance.export(conn, actor, request.app.state.settings, body, preview=True)
+
+
+@router.post("/performance/export")
+def export_report(request: Request, body: performance.Confirmation):
+    with content_session(request) as (conn, actor):
+        return workbook(performance.export(conn, actor, request.app.state.settings, body, preview=False),
+                        "business-report.xlsx")

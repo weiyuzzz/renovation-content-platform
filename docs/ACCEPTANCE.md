@@ -136,3 +136,11 @@ V1.2 · tests/test_growth.py 使用两个成片验证首末触、手机号去重
 - frontend 执行 `npm ci` 和 `npm run build` 通过。Chromium 运行 `frontend/tests/workspace.mjs` 和 `frontend/tests/account.mjs`，两种模式均通过。桌面生成模拟链路并跳转日期，360 像素宽完成飞书文件导入和抖音防覆盖核对。
 - 使用 `python scripts/package-trial.py` 输出至新目录，运行 `python -B -m seeds.trial` 并再次完成独立账号浏览器回归。独立目录运行 `python start_trial.py`，Python 3.12 自动创建虚拟环境并安装依赖，runtime 返回 testing、growth 和 connections 均已开启。Windows 启动脚本、微信及企微真机未实测。
 - 未使用任何真实平台账号和客户数据。在线路径仅用替代响应，实际授权、样本、接口时效和上游字段需独立核对。Compose 和恢复结果按本提交的 GitHub Actions 核对。
+
+## V2.0 Beta 1 · G17–G20
+
+- backend 运行 `python -m pytest -q`，107 项通过。新增 test_beta_growth.py 五项覆盖北京时间跨日分组、客资移交后收回提醒权限、原始消耗保留与并发修订、跨期预算、老板专属字段及导出、预览失效与一次性确认、历史索引重建。
+- `python -m pytest -qs tests/volume_rehearsal.py` 两项通过。本机 10 万合成客资列表第一页中位 180.0 ms，第 2400 页阶段筛选中位 180.6 ms，月度末触归因中位 545.4 ms、最大 1078.4 ms。另含 5002 个计划、2001 条成片和单客 2001 次接触。样本不是生产并发或实际成交密文全量统计压测。
+- frontend 执行 `npm ci` 和 `npm run build` 通过。隔离 Mock 和独立账号环境分别执行 HTTP 冒烟、Chromium workspace.mjs 及 account.mjs，另使用新打包目录启动 seeds.trial 并再次通过 account.mjs。桌面、390 和 360 像素宽场景核对逾期筛选、签约退出待办、预算超额 0.01 元、原始行回看、操盘手权限与老板导出。
+- MySQL 8.4.13 隔离库验证 `python -m alembic upgrade head`、`current --check-heads`、降至 20261211_material_tags 后再升级至 20261217_growth_beta，另核对离线 SQL。演练签约归属、预算、消耗更正和报表导出，执行密钥轮换、逻辑备份及独立库恢复，复核签约额 8100.15 元、真实获客成本 1000.01 元和一个预算预警。未在已更正的库执行降级。
+- 甲方真实数据、正式审批和业绩制度、真实开放平台、微信及企微真机、Windows 本机启动均未验收。CI 结果按对应提交的 Actions 与 PR 记录核对。

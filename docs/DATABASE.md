@@ -149,3 +149,10 @@ lead.import 只记录统计数，单条接触沿用 lead.touch。lead.export_mas
 无新迁移。仅独立 SQLite。飞书沿用 external_ref 的 table- 加表标识 SHA-256 和记录 ID 去重。抖音按原账号与作品外部键匹配，video_metric_snapshot.source 标出 trial_file 或 trial_online。合成成片及播放来源为 mock。离线流程用 trial/chain-v1/script/home-tour 保存完成标记。新建的样例 IP、脚本、成片、投放、消耗、客资、触点和标记同事务提交。失败时单独记录 trial 错误码。
 
 预检内容由进程临时密钥加密并校验完整性，凭证仅在浏览器内存中短暂停留。数据库不保存平台凭据、原始文件或预检凭证。个人脚本及指标确认后在演练库中保存，目录须由本人管理。不得同步至生产。
+
+## 20261217_growth_beta · V2 Beta 1
+
+- sales_lead.due_at 是可查询的 UTC 秒级到期时间，按 (due_at, id) 索引。原 next_at 仍在加密档案与跟进快照中。reminder_pending 标记待重建的历史记录。迁移不读取密钥。升级后本地演练启动器或独立库命令 `python -m app.index_reminders` 在受控进程中分批读取旧密文，失败回滚。不得将新索引字段视为加密字段。
+- 首次签约将 signing_owner 写入加密档案，值为当时负责人账号 ID 或 null。缺字段表示历史未记录。移交不改，退出签约清除。密钥轮换整体重封装该档案，不持久化明文成交金额或销售业绩副本。
+- spend_correction 使用 spend_id、actor_id 外键以及唯一 (spend_id, revision)，每次追加一份完整指标和枚举原因。原 campaign_spend 不变，行修订从 1 递增。写入锁定原行，检查当前修订，同事务记录 spend.correct。读取使用 effective_spend.current 的统一投影。已有更正时拒绝删除该表回退。
+- growth.export 审计主键为服务端签发的一次性 UUID。只记录账号、时间、日期范围和归因方式，报表内容和票据不写入审计。

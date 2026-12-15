@@ -1,6 +1,6 @@
 """Encrypted customer profiles and append-only touch history for offline rehearsal."""
 from base64 import urlsafe_b64decode
-from datetime import UTC, date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 import hmac
 import json
@@ -12,6 +12,7 @@ from pydantic import AwareDatetime, Field, model_validator
 from sqlalchemy import case, func, select, true
 
 from app.persistence import tables as db
+from app.services import effective_spend
 from app.services.campaigns import video_label, video_map, Input, check_range, require, ratio, video_ids, writable_video
 from app.services.common import add, audit, DomainError
 from app.services.publication import lock_record
@@ -199,9 +200,14 @@ def follow(conn, actor, key, body, vault):
         raise DomainError(422, "DATE", "签约日期不能早于首次接触。")
     info = vault.open(row["details"])
     info.update(body.model_dump(mode="json", include={"staff", "next_at", "designer", "amount"}))
+    if body.signed_on and not row["signed_on"]:
+        info["signing_owner"] = row["assignee_id"]
+    elif not body.signed_on:
+        info.pop("signing_owner", None)
+    due = reminder_time(body.stage, body.next_at)
     cutoff = (row["signed_revision"] or body.revision) if body.signed_on else None
     changed = conn.execute(db.lead.update().where(db.lead.c.id == key, db.lead.c.revision == body.revision).values(
-        signed_revision=cutoff,
+        signed_revision=cutoff, due_at=due, reminder_pending=False,
         details=vault.seal(info), stage=body.stage, valid=body.valid, signed_on=body.signed_on,
         revision=body.revision + 1))
     if changed.rowcount != 1:
@@ -245,7 +251,27 @@ def touches(conn, actor, key, page):
     return dict(items=items, more=len(rows) > 20)
 
 
-def listing(conn, actor, vault, stage, page, phone=None, valid=None, *, compact=False):
+Reminder = Literal["overdue", "today", "later", "unset"]
+
+
+def reminder_time(stage, value):
+    if not value or stage in ("签约", "流失"):
+        return None
+    try:
+        due = value.astimezone(UTC).replace(tzinfo=None, microsecond=0)
+    except OverflowError:
+        raise DomainError(422, "DATE", "跟进时间超出范围。") from None
+    if due.year < 1000:
+        raise DomainError(422, "DATE", "跟进时间超出范围。")
+    return due
+
+
+def reminder_window(now):
+    tomorrow = (now + timedelta(hours=8)).date() + timedelta(days=1)
+    return datetime.combine(tomorrow, datetime.min.time()) - timedelta(hours=8)
+
+
+def listing(conn, actor, vault, stage, page, phone=None, valid=None, *, compact=False, reminder=None):
     require(actor, "lead_staff")
     table, touch = db.lead, db.touch
     query = select(table).where(table.c.seed_namespace == actor.seed_namespace, visible(actor))
@@ -255,6 +281,19 @@ def listing(conn, actor, vault, stage, page, phone=None, valid=None, *, compact=
         query = query.where(table.c.valid == valid)
     if stage:
         query = query.where(table.c.stage == stage)
+    now = datetime.now(UTC).replace(tzinfo=None)
+    tomorrow = reminder_window(now)
+    due = table.c.due_at
+    active = table.c.stage.not_in(("签约", "流失"))
+    conditions = {"overdue": due < now, "today": (due >= now) & (due < tomorrow),
+                  "later": due >= tomorrow, "unset": due.is_(None) & ~table.c.reminder_pending}
+    # Counters share the stage, validity, phone and authorization filters, across all pages.
+    counts_query = query.where(active).with_only_columns(
+        *(func.count(case((condition, 1))).label(label) for label, condition in conditions.items()),
+        func.count(case((table.c.reminder_pending, 1))).label("pending"))
+    reminders = dict(conn.execute(counts_query).mappings().one())
+    if reminder:
+        query = query.where(active, conditions[reminder]).order_by(due)
     rows = conn.execute(query.order_by(table.c.created_at.desc(), table.c.id)
                         .offset((page - 1) * 20).limit(21)).mappings().all()
     grouped = {row["id"]: [] for row in rows[:20]}
@@ -268,13 +307,18 @@ def listing(conn, actor, vault, stage, page, phone=None, valid=None, *, compact=
     items = []
     for row in rows[:20]:
         data = vault.open(row["details"])
+        data.pop("signing_owner", None)
         data["phone"] = masked_phone(data["phone"])
         history_fields = ({"touch_count": counts.get(row["id"], 0)} if compact
                           else {"touches": grouped[row["id"]]})
-        items.append(dict(data, id=row["id"], revision=row["revision"], stage=row["stage"], valid=row["valid"],
+        when = row["due_at"]
+        state = None
+        if row["stage"] not in ("签约", "流失") and not row["reminder_pending"]:
+            state = "unset" if not when else "overdue" if when < now else "today" if when < tomorrow else "later"
+        items.append(dict(data, reminder=state, id=row["id"], revision=row["revision"], stage=row["stage"], valid=row["valid"],
                           assignee_id=row["assignee_id"], signed_on=row["signed_on"], **history_fields))
     options = [dict(r) for r in conn.execute(staff_options(actor)).mappings()] if "operator" in actor.roles else []
-    return dict(items=items, more=len(rows) > 20, staff=options)
+    return dict(items=items, more=len(rows) > 20, staff=options, reminders=reminders, as_of=now.replace(tzinfo=UTC))
 
 
 Dimension = Literal["video", "ip", "account", "campaign"]
@@ -328,10 +372,10 @@ def labels(conn, actor, dimension, keys):
         table.c.seed_namespace == actor.seed_namespace, table.c.id.in_(keys))).all())
 
 
-def attribution(conn, actor, start, end, model, dimension="video", page=1):
+def attribution(conn, actor, start, end, model, dimension="video", page=1, *, all_groups=False):
     require(actor, "owner")
     check_range(start, end)
-    lead, spend, campaign = db.lead, db.spend, db.campaign
+    lead, spend, campaign = db.lead, effective_spend.current(actor), db.campaign
     ranked = ranked_sources(actor, end, model)
     groups = {}
     v, p = db.video, db.plan
@@ -374,8 +418,9 @@ def attribution(conn, actor, start, end, model, dimension="video", page=1):
     total = {k: sum((g[k] for g in items), Decimal("0.00") if k == "cost" else 0)
              for k in ("cost", "count", "valid", "deals")}
     offset = (page - 1) * 20
-    more = len(items) > offset + 20
-    items = items[offset:offset + 20]
+    more = not all_groups and len(items) > offset + 20
+    if not all_groups:
+        items = items[offset:offset + 20]
     names = labels(conn, actor, dimension, [row[dimension + "_id"] for row in items])
     for row in items:
         row["label"] = names.get(row[dimension + "_id"]) or "未绑定计划"

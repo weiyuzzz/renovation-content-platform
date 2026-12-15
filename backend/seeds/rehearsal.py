@@ -16,6 +16,7 @@ from app.bootstrap import bootstrap
 from app.core.config import Settings
 from app.core.database import make_engine
 from app.main import create_app
+from app.index_reminders import backfill
 from app.persistence import tables as db
 from app.services.word_library import publish
 
@@ -59,6 +60,7 @@ def prepare(directory, password):
             command.upgrade(config, "head")
             if connection.scalar(select(db.seed_dataset.c.name).limit(1)):
                 raise ValueError("请选择独立于 Mock 的演练目录。")
+            backfill(connection, settings)
             if not connection.scalar(select(db.user.c.id).limit(1)):
                 actor = bootstrap(connection, "operator", password)
                 for number in (1, 2):

@@ -1,12 +1,13 @@
 <script setup lang="ts">
+import SpendCorrection from "./SpendCorrection.vue"
 import { ref, watch } from 'vue'
 import { request, ApiError, errorMessage } from '../api/workspace'
 
 type Stats = { cost:string; forms:number; form_cost:string|null }
 type Preview = { preview_hash:string; ready:number; total:Stats; errors:{row:number; message:string}[] }
 type Batch = Stats & { batch_id:string|null; rows:number; plans:number; created_at:string|null }
-type Line = Stats & { batch_id:string|null; row_no:number|null; id:string; name:string; day:string; impressions:number; clicks:number }
-const props = defineProps<{ period:string; generation:number; plans:{name:string;id:string}[]; csrf:string; canPlan:boolean }>()
+type Line = Stats & { revision:number; batch_id:string|null; row_no:number|null; id:string; name:string; day:string; impressions:number; clicks:number }
+const props = defineProps<{ period:string; generation:number; plans:{name:string;id:string}[]; csrf:string; canPlan:boolean; operator:boolean }>()
 const emit = defineEmits<{ sessionExpired:[]; imported:[] }>()
 const upload = ref<HTMLInputElement>()
 const preview = ref<Preview>()
@@ -51,6 +52,10 @@ async function submit(confirm:boolean) {
   } finally { busy.value = false }
 }
 
+function corrected() {
+  message.value = '已追加消耗更正，原始行已保留。'
+  emit('imported')
+}
 function selectMode(showBatches:boolean, id='') {
   batch.value = id
   batches.value = showBatches
@@ -114,7 +119,7 @@ watch([() => props.generation, page, campaign, batch, batches], async (_, __, in
       </div>
     </template>
     <h2>消耗核对</h2>
-    <p class="page-description">按上方统计周期内的消耗日期和当前可见计划汇总。跨期批次只展示符合筛选的部分。</p>
+    <p class="page-description">按上方统计周期内的消耗日期和当前可见计划汇总，含已确认的更正。跨期批次只展示符合筛选的部分。</p>
     <div class="growth-form">
       <label>核对计划<select v-model="campaign" @change="page=1">
         <option value="">全部计划</option>
@@ -137,6 +142,8 @@ watch([() => props.generation, page, campaign, batch, batches], async (_, __, in
       <strong>{{ r.day }} · {{ r.name }} · {{ money(r.cost) }}</strong>
       <p>曝光 {{ r.impressions }} · 点击 {{ r.clicks }} · 表单 {{ r.forms }} · 表单成本 {{ money(r.form_cost) }}</p>
       <p class="page-description">{{ r.batch_id ? '批次 ' + r.batch_id + ' · 第 ' + r.row_no + ' 行' : '历史记录 · 无批次' }}</p>
+      <SpendCorrection :row="r" :operator="operator" :csrf="csrf" :key="r.id + ':' + r.revision"
+        @corrected="corrected" @session-expired="emit('sessionExpired')" />
     </article>
     <nav v-if="page>1 || more" aria-label="消耗翻页">
       <button class="button secondary" :disabled="page===1 || loading" @click="page--">上一页</button>

@@ -1,6 +1,6 @@
 from sqlalchemy import (
     JSON, BigInteger, Boolean, CheckConstraint, Column, Date, DateTime, ForeignKey,
-    Index, Integer, Numeric, String, Table, Text, UniqueConstraint, func, true,
+    Index, Integer, Numeric, String, Table, Text, UniqueConstraint, false, func, true,
 )
 
 from sqlalchemy.dialects import mysql
@@ -199,11 +199,20 @@ spend = scoped_table(
     UniqueConstraint("campaign_id", "day"),
 )
 
+spend_correction = scoped_table(
+    "spend_correction", parent("spend_id", "campaign_spend"), parent("actor_id", "user_account"),
+    Column("revision", Integer, nullable=False), field("reason", 32),
+    Column("cost", Numeric(14, 2), nullable=False), Column("impressions", Integer, nullable=False),
+    Column("clicks", Integer, nullable=False), Column("forms", Integer, nullable=False),
+    UniqueConstraint("spend_id", "revision"),
+)
+
 lead = scoped_table(
     "sales_lead", field("phone_digest", 64), Column("details", Text, nullable=False),
     field("stage", 16), Column("valid", Boolean, nullable=False),
     Column("signed_on", Date, index=True), Column("revision", Integer, nullable=False),
     parent("assignee_id", "user_account", nullable=True), Column("signed_revision", Integer),
+    Column("due_at", DateTime), Column("reminder_pending", Boolean, server_default=false(), nullable=False),
     UniqueConstraint("phone_digest"),
 )
 touch = scoped_table(
@@ -213,6 +222,7 @@ touch = scoped_table(
     UniqueConstraint("lead_id", "sequence"),
 )
 Index("ix_sales_lead_stage_created", lead.c.stage, lead.c.created_at, lead.c.id)
+Index("ix_lead_due", lead.c.due_at, lead.c.id)
 Index("ix_lead_assignee", lead.c.assignee_id, lead.c.created_at, lead.c.id)
 follow = scoped_table(
     "lead_follow", parent("actor_id", "user_account"), parent("lead_id", "sales_lead"),

@@ -35,7 +35,7 @@ def create_app(settings: Settings | None = None, *, preview_database: URL | None
             if engine is not None:
                 engine.dispose()
 
-    api = FastAPI(title="家装多IP内容投放管理平台", version="2.0.0-alpha.1", lifespan=lifespan)
+    api = FastAPI(title="家装多IP内容投放管理平台", version="2.0.0-beta.1", lifespan=lifespan)
     @api.middleware("http")
     async def private_workspace(request: Request, call_next):
         response = await call_next(request)

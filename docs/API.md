@@ -263,3 +263,20 @@ RC1 · 登记发布接受可选布尔 advertise，默认 false。详情 video.ad
 | POST /apply | 提交 confirmed 为真及 ticket。绑定当前会话，5 分钟内有效，进程重启失效。重新校验授权和整批预检摘要，变更或重放返回 409，成功返回 created。 |
 
 上传 ≤1,000,000 字节，至多 100 条。文件过大 413，格式错误 422，授权参数不齐 409，平台读取失败 502。只返回本地错误摘要，不透传上游正文。目录、开关和试用步骤见 [个人试用](PERSONAL-TRIAL.md)。
+
+## V2.0 Beta 1 · G17–G20
+
+沿用独立工作台 /api/v1/workspace/growth，写请求必须带当前会话 X-CSRF-Token。非授权角色拒绝，预发布与生产不挂载。
+
+| 路由 | 合同 |
+| --- | --- |
+| GET /leads 与 POST /leads/search | 可选 reminder 为 overdue、today、later、unset。返回 as_of、reminders 四类计数和 pending、行级 reminder。只统计当前授权且符合其他查询条件的在跟进客户。 |
+| GET /campaigns | budget_pct 为 1–100 整数，默认 100。alerts_only 仅筛选目录。投放视图返回 budget_pct、budget_alerts 和计划的 lifetime_cost、remaining、budget_alert。纯客资人员无预算字段，禁止按预警筛选。 |
+| GET /spend | 明细增加 revision，0 表示原始行。有效金额及数量取最新更正，保留原批次及行号。 |
+| GET /spend/{id}/corrections | 沿用消耗可见范围，返回 original 和按修订倒序的 items，包含原因及时间。 |
+| POST /spend/{id}/corrections | 仅操盘手。expected_revision、cost、impressions、clicks、forms、reason 及 confirmed=true。原因限定报表修订、录入错误、重复计费冲正。返回新 revision，冲突 409，未确认、值非法或无变化 422。 |
+| GET /performance | 仅老板和操盘手。start、end、model（first 默认或 last）。返回 current、previous、对照日期与 people 业绩。仅老板另有 total、ips 和 funnel，含真实获客成本。 |
+| POST /performance/preview | 仅老板，传 start、end、model。返回 ticket、ips 和 people 数量、deals 及 amount。 |
+| POST /performance/export | 同一老板、范围及归因，带 ticket 和 confirmed=true。确认凭证有效 300 秒，绑定报表内容及账号，一次使用，失效或重放 409。返回三页 XLSX。生成与审计同事务。 |
+
+所有金额按十进制计算，接口使用字符串，零分母返回 null。更正仅改演练统计，不触发外部支付、退款或广告写入。
