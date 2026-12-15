@@ -12,7 +12,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 import uvicorn
 
 from app.main import create_app
-from seeds.trial_upgrade import upgrade
+from seeds.trial_upgrade import upgrade, verify_backup
 from seeds.rehearsal import BACKEND, prepare
 
 
@@ -38,7 +38,9 @@ def main():
     parser.add_argument("--douyin", action="store_true", help="本次运行临时输入抖音授权参数")
     parser.add_argument("--feishu-oauth", action="store_true", help="使用飞书用户授权读取")
     parser.add_argument("--douyin-oauth", action="store_true", help="使用抖音网页授权读取")
-    parser.add_argument("--upgrade-from", type=Path, help="复制并校验已停机的旧版 V2 个人演练目录")
+    recovery = parser.add_mutually_exclusive_group()
+    recovery.add_argument("--verify-backup", type=Path, help="在临时目录还原并验证已停服的演练备份，然后退出")
+    recovery.add_argument("--upgrade-from", type=Path, help="复制并校验已停机的旧版 V2 个人演练目录")
     parser.add_argument("--install-only", action="store_true", help="完成安装或升级后退出")
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
@@ -48,6 +50,13 @@ def main():
     dist = BACKEND.parent / "frontend" / "dist"
     if not (dist / "index.html").is_file():
         raise SystemExit("请先在 frontend 运行 npm ci 和 npm run build。")
+    if args.verify_backup:
+        try:
+            total = verify_backup(args.verify_backup)
+        except Exception:
+            raise SystemExit("备份还原校验失败，请核对版本、停服状态、密钥、跟进数据、素材和临时空间。") from None
+        print(f"备份还原校验通过，脚本 {total['script']} 份、客资 {total['sales_lead']} 条、跟进 {total['lead_follow']} 条。")
+        return
     if args.upgrade_from:
         try:
             total = upgrade(args.upgrade_from, args.directory)

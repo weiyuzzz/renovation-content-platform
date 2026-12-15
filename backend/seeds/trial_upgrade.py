@@ -19,7 +19,7 @@ SUPPORTED = {"20261216_lead_rotation", "20261217_growth_beta"}
 
 def counts(conn):
     return {name: conn.execute(f"SELECT count(*) FROM {name}").fetchone()[0]
-            for name in ("user_account", "script", "material", "sales_lead", "lead_touch", "ad_campaign", "campaign_spend")}
+            for name in ("user_account", "script", "material", "sales_lead", "lead_touch", "lead_follow", "ad_campaign", "campaign_spend")}
 
 
 def verify(settings):
@@ -30,6 +30,9 @@ def verify(settings):
             for item in conn.execute(select(db.lead.c.phone_digest, db.lead.c.details)):
                 if vault.digest(vault.open(item.details)["phone"]) != item.phone_digest:
                     raise ValueError("客资校验失败。")
+            for ciphertext in conn.scalars(select(db.follow.c.details)):
+                if not isinstance(vault.open(ciphertext), dict):
+                    raise ValueError("跟进记录校验失败。")
             for item in conn.execute(select(db.material).where(db.material.c.provider == "local")):
                 key = str(UUID(item.object_key))
                 media = settings.media_path / key
@@ -81,3 +84,8 @@ def upgrade(source, target):
             raise ValueError("目标已存在。")
         staged.rename(target)
     return before
+
+def verify_backup(source):
+    """Exercise the full restore on an ephemeral copy, including key checks."""
+    with TemporaryDirectory(prefix="v2-verify-") as temp:
+        return upgrade(source, Path(temp) / "check")

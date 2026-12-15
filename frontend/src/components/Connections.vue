@@ -10,7 +10,9 @@ const csrf = props.session.csrf_token
 const tabs = { demo: '全流程演练', douyin: '我的抖音', feishu: '我的飞书' }
 type Provider = keyof typeof tabs
 type Log = { created_at: string; action: string; outcome: string; after_json: { count?: number; attempts?: number; mode?: string; simulate?: boolean; code?: string; blocked?: boolean } }
-type Channel = { mode: 'mock' | 'oauth' | 'startup' | 'off' | 'expired'; busy: boolean; oauth: boolean; remaining: number }
+type Schedule = { minutes: number; next_seconds: number | null; paused: boolean
+  result: { count?: number; total?: number; code?: string; blocked?: boolean; more?: boolean } | null }
+type Channel = { grant: string; schedule: Schedule | null; mode: 'mock' | 'oauth' | 'startup' | 'off' | 'expired'; busy: boolean; oauth: boolean; remaining: number }
 type State = { channels: Record<'feishu' | 'douyin', Channel>; health: { failures: number; free_mb: number; low_disk: boolean }
   available: { feishu: boolean; douyin: boolean }; logs: Log[]; script_id: string | null }
 type Preview = { attempts: number; ready: number; ticket: string | null; more: boolean; blocked: boolean;
@@ -28,6 +30,8 @@ const steps = [
 const state = ref<State>()
 const tab = ref<Provider>('demo')
 const channel = computed(() => tab.value === 'demo' ? undefined : state.value?.channels[tab.value])
+const job = computed(() => channel.value?.schedule)
+const minutes = ref(5)
 const configured = computed(() => tab.value !== 'demo' && state.value?.available[tab.value])
 const connection = computed(() => {
   const item = channel.value
@@ -68,7 +72,9 @@ function describe(log: Log) {
   if (name === 'demo') return '全流程演练'
   if (name === 'apply') return '确认写入'
   if (name === 'wecom') return '企微 · 模拟回调'
-  const actions: Record<string, string> = { file: '文件预检', online: '平台读取', mock: '模拟同步',
+  const actions: Record<string, string> = {
+    schedule: log.after_json.mode === 'off' ? '停止任务' : '开启任务',
+    scheduled: log.after_json.mode === 'mock' ? '定时模拟预检' : '定时平台预检', file: '文件预检', online: '平台读取', mock: '模拟同步',
     authorize: log.after_json.simulate ? '模拟授权' : '发起授权', complete: log.after_json.mode === 'mock' ? '模拟连接' : '授权回调',
     disconnect: '断开连接', apply: log.after_json.mode === 'mock' ? '写入模拟数据' : '确认写入' }
   const label = actions[mode] || '接入操作'
@@ -127,6 +133,18 @@ function authorize(simulate: boolean) {
   run(async () => {
     const result = await request<{ url: string }>(path + '/' + tab.value + '/authorize', write('POST', { simulate }, csrf))
     location.assign(result.url)
+  })
+}
+function schedule(stop: boolean) {
+  const current = channel.value
+  if (!current || !['mock', 'oauth'].includes(current.mode)) return
+  const mode = stop ? 'off' : current.mode
+  if (mode === 'oauth' && !window.confirm('将在后台定时读取已授权的平台数据，关闭页面仍会运行。确认开启？')) return
+  clear()
+  run(async () => {
+    await request(path + '/' + tab.value + '/schedule',
+      write('POST', { confirmed: true, mode, grant: current.grant, minutes: minutes.value }, csrf))
+    message.value = stop ? '定时预检已停止。' : '定时预检已开启，可刷新记录查看结果。'
   })
 }
 function disconnect() {
@@ -240,6 +258,24 @@ function apply() {
         <p>仅点击后读取{{ tab === 'feishu' ? '多维表格前 100 条记录' : '授权账号前 20 个作品的当前统计' }}。网络异常最多重试两次。</p>
         <button class="button secondary" :disabled="busy || !configured" @click="preview('online')">只读获取并预检</button>
       </template>
+      <template v-if="channel?.mode === 'mock' || channel?.mode === 'oauth'">
+        <div class="line"><h3>后台定时预检</h3>
+          <strong>{{ !job ? '未开启' : job.paused ? '已暂停' : channel.busy ? '读取中' : '已开启 · 每 ' + job.minutes + ' 分钟' }}</strong>
+        </div>
+        <p>{{ channel.mode === 'mock' ? '仅使用离线样本。' : '将访问授权平台的第一页数据。' }}开启后立即检查一次，关闭页面仍会运行。退出登录、授权变更或服务重启后停止。只记录数量，写入前请手动预检。</p>
+        <p v-if="job?.result" :class="{warn: job.paused}" role="status">
+          <template v-if="job.result.code">读取失败 · {{ job.result.code }}，请检查网络与权限后重新开启。</template>
+          <template v-else>上次检查 {{ job.result.total }} 条，{{ job.result.blocked ? '存在冲突，请手动预检核对。' : '可写入 ' + job.result.count + ' 条。' }}{{ job.result.more ? '平台还有更多记录。' : '' }}</template>
+        </p>
+        <div class="actions">
+          <template v-if="!job || job.paused">
+            <label>检查间隔<select v-model.number="minutes" :disabled="busy"><option :value="5">5 分钟</option><option :value="15">15 分钟</option></select></label>
+            <button class="button secondary" :disabled="busy" @click="schedule(false)">{{ job ? '重新开启' : '开启定时预检' }}</button>
+          </template>
+          <button v-if="job" class="button secondary" :disabled="busy" @click="schedule(true)">停止定时预检</button>
+          <button class="button subtle" :disabled="busy" @click="run()">刷新任务</button>
+        </div>
+      </template>
       <div class="line"><h3>使用个人导出文件</h3><a :href="'/api/v1/workspace' + path + '/' + tab + '/template'" download>下载 CSV 模板</a></div>
       <p>UTF-8 CSV 或单页 XLSX，最多 100 条、1 MB。编号列请设为文本。{{ tab === 'douyin' ? '时间示例 2025-09-21 12:00，默认北京时间。' : '同一张表始终使用相同的来源表标识。' }}</p>
       <form class="actions" @submit.prevent="preview('file')">
@@ -301,7 +337,7 @@ li,.row,.log{display:grid;grid-template-columns:34px 165px 1fr;align-items:cente
 .num,.ok,a{color:#235875;font-weight:600}
 a{text-decoration:underline;text-underline-offset:4px}
 .actions{align-items:end}.actions label:not(.check){display:grid;gap:8px;min-width:0;max-width:100%}
-input:not([type=checkbox]){padding:9px;min-height:44px;border:1px solid #c8d6de;border-radius:5px;max-width:100%;min-width:0}
+select,input:not([type=checkbox]){padding:9px;min-height:44px;border:1px solid #c8d6de;border-radius:5px;max-width:100%;min-width:0}
 .check{min-height:44px;gap:9px;cursor:pointer}.check input{width:18px;height:18px;flex-shrink:0}
 .results{max-height:440px;overflow:auto}
 .row{grid-template-columns:28px 2fr 2fr 1fr}.row b:not(.ok){color:#80552b}

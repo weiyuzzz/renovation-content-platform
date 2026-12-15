@@ -2,7 +2,6 @@
 from contextlib import contextmanager
 from datetime import timedelta
 import shutil
-import time
 from hashlib import sha256
 import json
 from typing import Literal
@@ -239,17 +238,38 @@ def check_revision(request, provider, revision):
 def synchronize(request, provider, mode, failure, meta):
     state = request.app.state
     with state.trial_sessions.reading(key(request, provider), mode, state.trial_credentials) as (revision, config):
-        for attempt in range(1, 4):
+        def validate():
             with content_session(request) as (_, actor):
                 actor.require_operator()
                 check_revision(request, provider, revision)
-            meta["attempts"] = attempt
-            try:
-                result = (trial_sessions.sample(provider, failure, attempt) if mode == "mock"
-                          else trial_readers.read(provider, config))
-            except DomainError as error:
-                if error.code != "TRANSIENT" or attempt == 3:
-                    raise
-                time.sleep(0.25 * attempt)
+        result = trial_sessions.fetch_sample(provider, mode, config, failure, meta, validate)
+        return preview(request, provider, mode, *result, revision, meta["attempts"])
+
+
+class ScheduleInput(Confirmation):
+    grant: str = Field(max_length=64)
+    mode: Literal["mock", "oauth", "off"]
+    minutes: Literal[5, 15] = 5
+
+
+@router.post("/{provider}/schedule")
+def schedule(request: Request, provider: Provider, body: ScheduleInput):
+    sessions = request.app.state.trial_sessions
+    action = f"trial.{provider}.schedule"
+    with operation(request, action), content_session(request) as (conn, actor):
+        actor.require_operator()
+        if not body.confirmed:
+            raise DomainError(422, "CONFIRM", "请确认定时预检。")
+        with sessions.channel(key(request, provider)) as row:
+            if row.revision != body.grant:
+                raise trial_sessions.invalid()
+            if body.mode == "off":
+                row.schedule = None
             else:
-                return preview(request, provider, mode, *result, revision, attempt)
+                if row.mode != body.mode:
+                    raise trial_sessions.invalid()
+                if row.schedule and not row.schedule.paused:
+                    raise DomainError(409, "RUNNING", "请先停止当前任务。")
+                row.schedule = trial_sessions.Schedule(body.mode, body.minutes)
+            audit(conn, actor, action, "trial", str(uuid4()), after=dict(mode=body.mode, minutes=body.minutes))
+            return dict(active=row.schedule is not None)

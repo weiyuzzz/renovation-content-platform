@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from secrets import compare_digest, token_urlsafe
 from threading import RLock
-from time import monotonic
+from time import monotonic, sleep
 from urllib.parse import urlencode
 
 from app.external import trial_readers as readers
@@ -12,6 +12,19 @@ from app.services.common import DomainError
 
 def invalid():
     return DomainError(409, "AUTH_CHANGED", "授权已变化或过期，请重新授权和预检。")
+
+
+@dataclass
+class Schedule:
+    mode: str
+    minutes: int
+    due: float = field(default_factory=monotonic)
+    result: dict | None = None
+    paused: bool = False
+
+    def status(self):
+        return dict(minutes=self.minutes, paused=self.paused, result=self.result,
+                    next_seconds=None if self.paused else max(0, int(self.due - monotonic())))
 
 
 @dataclass
@@ -24,9 +37,11 @@ class Channel:
     pending: tuple[float, str, str | None, str | None] | None = None
     exchanging: str | None = None
     busy: bool = False
+    schedule: Schedule | None = None
 
     def reset(self, mode):
         self.pending = self.exchanging = self.config = None
+        self.schedule = None
         self.deadline = 0
         self.mode, self.revision = mode, token_urlsafe(24)
 
@@ -54,6 +69,7 @@ class Sessions:
                     del self.channels[k]
                 elif row.deadline and row.deadline <= now:
                     # Expiry of the old token must not invalidate a fresh authorization in progress.
+                    row.schedule = None
                     row.config, row.deadline, row.mode = None, 0, "expired"
                 elif row.pending and row.pending[0] <= now:
                     row.pending = None
@@ -63,10 +79,15 @@ class Sessions:
         with self.channel(key) as row:
             provider = key[1]
             startup = config.available()[provider]
-            return dict(mode=row.mode, busy=row.busy, startup=startup,
+            return dict(grant=row.revision, schedule=row.schedule.status() if row.schedule else None, mode=row.mode, busy=row.busy, startup=startup,
                         oauth=bool(origin and readers.client(config, provider)),
                         available=row.mode == "oauth" or (row.mode == "startup" and startup),
                         remaining=max(0, int(row.deadline - monotonic())))
+
+    def due(self):
+        with self.lock:
+            return [(key, row.schedule) for key, row in self.channels.items()
+                    if row.schedule and not row.busy and not row.schedule.paused and row.schedule.due <= monotonic()]
 
     def start(self, key, config, origin, simulate):
         provider = key[1]
@@ -133,3 +154,16 @@ def sample(provider, failure, attempt):
         rows = [{"抖音号": "mock-account", "作品ID": "mock-video",
                  "采集时间": "2025-09-21T12:00:00+08:00", "播放量": 100}]
     return "trial-simulated", rows, False
+
+def fetch_sample(provider, mode, config, failure, meta, validate):
+    for attempt in range(1, 4):
+        validate()
+        meta["attempts"] = attempt
+        try:
+            if mode == "mock":
+                return sample(provider, failure, attempt)
+            return readers.read(provider, config)
+        except DomainError as error:
+            if error.code != "TRANSIENT" or attempt == 3:
+                raise
+            sleep(0.25 * attempt)

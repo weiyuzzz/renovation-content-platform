@@ -53,3 +53,21 @@ def test_upgrade_rejects_symlink_journal_and_nested_target(workspace):
     with pytest.raises(ValueError):
         upgrade(source, target)
     assert not target.exists()
+
+
+def test_restore_verifies_follow_history_without_touching_source(workspace):
+    from seeds.trial_upgrade import verify_backup
+    from app.services.common import DomainError
+
+    client, password = workspace
+    source = client.app.state.settings.directory
+    assert client.post(LAB + "/demo", headers=login(client, password), json={"confirmed": True}).status_code == 200
+    client.app.state.engine.dispose()
+    checksum = sha256((source / DATABASE).read_bytes()).digest()
+    assert verify_backup(source)["lead_follow"] == 1
+    assert sha256((source / DATABASE).read_bytes()).digest() == checksum
+    with closing(sqlite3.connect(source / DATABASE)) as conn:
+        conn.execute("UPDATE lead_follow SET details='invalid'")
+        conn.commit()
+    with pytest.raises(DomainError, match="无法解密"):
+        verify_backup(source)

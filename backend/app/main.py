@@ -29,9 +29,16 @@ def create_app(settings: Settings | None = None, *, preview_database: URL | None
         url = (preview_database or config.database_url) if config.check_database else None
         engine = make_engine(url) if url is not None else None
         app.state.engine = engine
+        worker = None
+        if hasattr(app.state, "trial_sessions"):
+            from app.services.trial_worker import Worker
+            worker = Worker(app.state)
+            worker.start()
         try:
             yield
         finally:
+            if worker:
+                worker.stop()
             if engine is not None:
                 engine.dispose()
 

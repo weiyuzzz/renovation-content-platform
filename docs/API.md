@@ -294,3 +294,9 @@ RC1 · 登记发布接受可选布尔 advertise，默认 false。详情 video.ad
 | POST /wecom/events | confirmed 为 true，scenario 为 first、return、missing 或 conflict。只接受场景，不接收第三方原文。返回 result 为 created、merged 或 replayed。缺字段 422，来源冲突、未建立样例或样例号码占用 409。 |
 
 预检限手动触发，一次请求同步执行，网络读取不持数据库事务。每次读取前及签发票据前复核权限和连接版本。每次写入复核会话、授权版本与批次摘要。文件不依赖平台授权。状态接口不会触发第三方调用。
+
+## G25 定时预检
+
+在 G21 前缀下新增 POST /{provider}/schedule。操盘手带 CSRF，正文传 confirmed 布尔真、当前 channels 中的 grant 版本、mode（mock、oauth 或 off）、minutes（5 或 15，默认 5）。返回 active。只有与当前连接匹配的模式可开启。重复启动、授权变更、使用启动凭据均拒绝，返回 409。off 只停止任务，保留连接。暂停后可重新开启。
+
+GET 根路径的 channels 各自新增 grant 和 schedule。grant 为连接版本标识，不可用于平台鉴权。schedule 为空表示关闭，否则含 minutes、next_seconds、paused 和最近 result。成功摘要含 total、count、attempts、more、blocked，失败给出 code。后台不签发写入票据。

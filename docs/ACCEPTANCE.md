@@ -157,3 +157,9 @@ V1.2 · tests/test_growth.py 使用两个成片验证首末触、手机号去重
 - backend 执行 `python -m pytest -q` 通过 116 项，`python -m pytest -qs tests/volume_rehearsal.py` 通过 2 项。10 万条合成客资首页中位 81.5 ms，待联系第 2400 页 192.4 ms，月末触归因 417.1 ms。SQLite 单机结果仅供回归。
 - frontend 执行 `npm ci`、`npm run build` 通过。HTTP smoke、Chromium 的 workspace.mjs 和 account.mjs、package-trial.py 打包后独立启动并重跑 account.mjs 通过。Docker Compose 默认及 assets、queue 配置校验通过。整栈与恢复以对应提交的 GitHub Actions 为准。
 - 未在生产环境执行。未验证 Windows 启动、微信与企业微信真机、平台真实授权和回调、外部消息、广告扣费、甲方真实数据和正式投产。
+
+## Beta 2 收尾 · G25–G26
+
+- 使用模拟授权，后台首次检查返回 1 条可导入，脚本数仍为零。拒绝旧授权版本、跨模式、重复开启、缺确认和缺 CSRF。连续瞬时失败共尝试 3 次后暂停，重新开启成功。在读取中停止后丢弃结果，注销会话后不再重试。360 像素视口验证开启、刷新结果、停止及后续手工预检。
+- 在 Beta 1 合成目录执行 `python -m seeds.trial --verify-backup` 成功。测试确认原库摘要不变、损坏的加密跟进记录会导致还原校验失败。
+- 本地 `python -m pytest -q` 通过 121 项，`python -m pytest -qs tests/volume_rehearsal.py` 通过 2 项。10 万条合成客资首页中位 76.8 ms，月末触归因 394.1 ms。通过 npm ci、npm run build、HTTP 冒烟、Chromium 两种登录环境与打包后的独立账号回归。沿用 G21–G24 的真实联调及正式验收限制。
