@@ -15,9 +15,12 @@ router = APIRouter(prefix="/growth", tags=["Offline growth rehearsal"])
 
 @router.get("/campaigns")
 def report(request: Request, start: date, end: date,
-           form_limit: Decimal | None = Query(None, gt=0, max_digits=14, decimal_places=2)):
+           plan_page: int = Query(1, ge=1, le=1000000), video_page: int = Query(1, ge=1, le=1000000),
+           plan_q: str = Query("", max_length=120), video_q: str = Query("", max_length=120),
+           pending: bool = False, form_limit: Decimal | None = Query(None, gt=0, max_digits=14, decimal_places=2)):
     with content_session(request) as (conn, actor):
-        return campaigns.report(conn, actor, start, end, form_limit)
+        return campaigns.report(conn, actor, start, end, form_limit, video_page=video_page, plan_page=plan_page,
+                                video_q=video_q.strip(), plan_q=plan_q.strip(), pending=pending)
 
 
 @router.post("/campaigns", status_code=201)
@@ -116,20 +119,21 @@ async def upload_sheet(request, *, preview, contacts=False):
 
 
 @router.post("/leads/search")
-def search(request: Request, body: leads.PhoneSearch, stage: leads.Stage | None = None, valid: bool | None = None):
-    return listing(request, stage, 1, valid, body.phone)
+def search(request: Request, body: leads.PhoneSearch, stage: leads.Stage | None = None, valid: bool | None = None,
+           compact: bool = False):
+    return listing(request, stage, 1, valid, body.phone, compact=compact)
 
 
 @router.get("/leads")
 def list_leads(request: Request, stage: leads.Stage | None = None, page: int = Query(1, ge=1, le=1000000),
-               valid: bool | None = None):
-    return listing(request, stage, page, valid)
+               valid: bool | None = None, compact: bool = False):
+    return listing(request, stage, page, valid, compact=compact)
 
 
-def listing(request, stage, page, valid, phone=None):
+def listing(request, stage, page, valid, phone=None, *, compact):
     with content_session(request) as (conn, actor):
         campaigns.require(actor, "lead_staff")
-        return leads.listing(conn, actor, leads.Vault(request.app.state.settings, conn), stage, page, phone, valid)
+        return leads.listing(conn, actor, leads.Vault(request.app.state.settings, conn), stage, page, phone, valid, compact=compact)
 
 
 @router.post("/leads")
@@ -152,6 +156,12 @@ def assign(request: Request, key: UUID, body: leads.Assignment):
         return leads.assign(conn, actor, str(key), body)
 
 
+@router.get("/leads/{key}/touches")
+def touches(request: Request, key: UUID, page: int = Query(1, ge=1, le=1000000)):
+    with content_session(request) as (conn, actor):
+        return leads.touches(conn, actor, str(key), page)
+
+
 @router.get("/leads/{key}/history")
 def history(request: Request, key: UUID, page: int = Query(1, ge=1, le=1000000)):
     with content_session(request) as (conn, actor):
@@ -161,9 +171,9 @@ def history(request: Request, key: UUID, page: int = Query(1, ge=1, le=1000000))
 
 @router.get("/attribution")
 def attribution(request: Request, start: date, end: date, model: Literal["first", "last"],
-                dimension: leads.Dimension = "video"):
+                dimension: leads.Dimension = "video", page: int = Query(1, ge=1, le=1000000)):
     with content_session(request) as (conn, actor):
-        return leads.attribution(conn, actor, start, end, model, dimension)
+        return leads.attribution(conn, actor, start, end, model, dimension, page)
 
 
 @router.post("/leads/{key}/phone")

@@ -235,3 +235,17 @@ RC1 · 登记发布接受可选布尔 advertise，默认 false。详情 video.ad
 | GET /campaigns | 投放汇总增加 trend，按日返回 day、cost、forms、form_cost、alert。未录入日的四项指标为 null。可选 form_limit 为大于零、最多两位小数的元金额。未填或无表单时 alert 为 null。 |
 | GET /attribution | 新增 funnel，contacts、valid、signed 对应同一批去重接触、当前有效和其中同期签约的人数。valid_percent、signed_percent 分别为有效率和有效到签约的百分数（两位小数字符串，零分母为 null）。 |
 | GET /scripts/{id}/deals | 仅操盘手。model=first/last，page 从 1 起。跨版本核对全部签约，返回 items、more。每项含 title、version_no、video_id、plan、day、signed_on、lead_id，不返回客户资料、金额和成本。 |
+
+## V2 演练 G10–G13
+
+前缀仍为 `/api/v1/workspace/growth`。本批更改 Alpha 目录和归因列表的默认返回量，使用方须按翻页标志继续取数。所有页号从 1 起，每页最多 20 条。对每次请求重新计算当前授权范围。
+
+| 接口 | 查询与响应 |
+|---|---|
+| GET /campaigns | 新增独立的 plan_page、video_page，plan_q 检索计划名，video_q 检索标题、IP、账号或成片编号。两个搜索词上限各 120 字，按字面匹配。pending=true 只取勾选投放且还没有计划的成片。返回 plan_page、video_page、plan_more、video_more。成片含 planned。 |
+| GET /campaigns 的投放视图 | linked_videos 补足当前计划页引用而不在当前成片页的成片，daily 增加 handle。目录筛选不改变周期内授权范围的 total、daily 和 trend。纯客资账号不返回消耗或预算。 |
+| GET /attribution | 新增 page、more 和分组 label。优先签约数、去重接触数、消耗降序，然后按维度 ID 升序。total 和 funnel 在分页之前计算，包含仅有线索或仅有消耗的分组。 |
+| GET /leads 与 POST /leads/search | 工作台传 compact=true，返回 touch_count，不带 touches。为兼容旧客户端，省略时仍含触点数组。 |
+| GET /leads/{id}/touches | 按 page 查看接触明细，按日期和同日录入顺序升序。返回 items 和 more，行含 day、source、video_id、label、campaign。仅有内容读取权限的老板或操盘手角色附带 script_id。移交后原负责人无权读取时返回 404。 |
+
+离线密钥轮换和平台样例均无 HTTP 入口。外部字段和限制见 [映射表](DATA-MAPPING.md)，维护步骤见 [演练说明](GROWTH.md)。

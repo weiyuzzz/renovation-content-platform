@@ -56,6 +56,12 @@ function selectMode(showBatches:boolean, id='') {
   batches.value = showBatches
   page.value = 1
 }
+watch(() => props.plans, plans => {
+  if (campaign.value && !plans.some(p => p.id === campaign.value)) {
+    campaign.value = ''
+    page.value = 1
+  }
+})
 watch(() => props.generation, () => { page.value = 1 })
 watch([() => props.generation, page, campaign, batch, batches], async (_, __, invalidate) => {
   const controller = new AbortController()

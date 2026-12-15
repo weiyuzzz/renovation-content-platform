@@ -120,3 +120,11 @@ V1.2 · tests/test_growth.py 使用两个成片验证首末触、手机号去重
 - frontend 下 `npm ci`、`npm run build` 通过。独立账号及 Mock 分别连接全新演练目录，执行 `node scripts/smoke.mjs` 和相应的 `node frontend/tests/account.mjs`、`node frontend/tests/workspace.mjs`。Chromium 通过，390 px 视口覆盖客资合并、二次确认下载、日成本提示、漏斗及脚本成交查询。未测真机微信及企微。
 - 本机临时 MySQL 8.4.13 实例分别执行 `python -m alembic upgrade head`、`python -m alembic current --check-heads`、`python -m alembic downgrade 20261211_material_tags` 和再次升级核对。独立库通过同群签约、导入重放、脚本回查和导出。使用同一操盘手的两个独立会话并发提交同一预检文件以及同一导出票据，两组分别得到一次 200 和一次 409。
 - 同实例 mysqldump 单事务恢复到空库，清空恢复库会话，核对加密档案、1 条跟进快照、4 条来源映射和 2 行消耗合计 5.01 元。以上均为合成样本，未访问生产库、广告账号或甲方真实数据。
+
+## V2 G10–G13 · 稳定性与只读合同
+
+- backend 执行 `python -m pytest -q --tb=short` 通过 95 项。含分页前后金额和归因核对、触点跨页撤权、移交与跟进竞争、导入预检后撤权、加密密钥连续两次轮换、错误密钥及损坏快照回滚、轮换库拒绝降级、外部 DTO 与模拟响应测试。首次回归暴露的 Mock 初始化误读维护表和归因排序问题均已修复。
+- `python -m pytest -qs tests/volume_rehearsal.py` 通过 2 项。10 万合成客资，SQLite TestClient 每项串行 5 次中位数为首页 48.9 ms、阶段筛选 38.3 ms、筛选第 2400 页 153.9 ms、末触归因 452.5 ms。独立大目录样本含 5002 个计划、2001 条成片、单客 2001 次接触。目录首页 22.3 ms、尾页 214.8 ms、简版客资列表 7.7 ms、触点尾页 9.8 ms。未测试目标并发与真实网络。
+- frontend 执行 `npm ci`、`npm run build` 通过。独立账号和 Mock 分别运行 `node scripts/smoke.mjs`、`node frontend/tests/account.mjs` 或 `node frontend/tests/workspace.mjs`。Chromium 360、390 和 1440 像素宽度核对目录翻页、待填筛选、接触历史及原有工作台路径。无微信和企微真机结论。
+- 独立 MySQL 8.4.13 从空库执行 `python -m alembic upgrade head` 及 `python -m alembic current --check-heads`，降到 20261211_material_tags 后重新升级至 20261216_lead_rotation。移交与跟进并发只有一方成功。先核对 22 个有消耗的计划，再加入一条归属其他计划的客资。归因分别为 22 组和 23 组，消耗均为 253.00 元。两会话重复导入及重复导出均仅一次成功。
+- 另一独立 MySQL 样本执行 `python -m app.rotate_leads`，处理 1 条档案和 1 条跟进。使用 mysqldump 单事务备份并恢复至另一空库，清理会话后用新密钥核验档案、跟进、手机号摘要、4 条来源映射及 2 笔合计 5.01 元的消耗。未使用生产凭据或客户数据。轮换保护的是数据密文，保留查重索引密钥。

@@ -81,6 +81,7 @@ def test_exact_seed_counts_and_reset_keeps_unrelated_records(data_engine):
         "video_metric_snapshot": 300, "forbidden_word": 9, "audit_log": 469,
     }
     first = initialize(config(), data_engine)
+    assert "lead_key_rotation" not in first
     assert {name: first[name] for name in expected} == expected
     with data_engine.begin() as cx:
         bodies = cx.scalars(select(db.script.c.draft_content)).all()

@@ -21,36 +21,47 @@ const statuses = { active:'正常', paused:'暂停', ended:'结束' }
 const editor = ref<Plan>()
 const money = (value: string | null) => value == null ? '—' : '¥' + value
 type Stats = { cost:string; forms:number; form_cost:string|null; impressions:number; clicks:number }
-type Video = { ip_name:string; ip_id:string; script_id:string; version_no:number; id:string; title:string; request_id:string|null; handle:string; platform_account_id:string }
+type Video = { planned:boolean; ip_name:string; ip_id:string; script_id:string; version_no:number; id:string; title:string; request_id:string|null; handle:string; platform_account_id:string }
 type Plan = Stats & { status:keyof typeof statuses; revision:number; can_edit:boolean; id:string; name:string; platform:string; video_id:string; budget:string; area:string; starts:string; ends:string }
-type Report = { trend:Point[]; form_limit:string|null; videos:Video[]; plans:Plan[]; total?:Stats; daily:(Stats & { day:string; account_id:string })[] }
+type Report = { plan_page:number; video_page:number; plan_more:boolean; video_more:boolean; linked_videos?:Video[]; trend:Point[]; form_limit:string|null; videos:Video[]; plans:Plan[]; total?:Stats; daily:(Stats & { day:string; account_id:string; handle:string })[] }
 const data = ref<Report>()
 const plan = ref({ name:'', area:'', budget:'', platform:'抖音本地推', video_id:'', starts:date, ends:date })
-const pending = computed(() => data.value?.videos.filter(v => v.request_id && !data.value?.plans.some(p => p.video_id === v.id)) ?? [])
+const pending = computed(() => data.value?.videos.filter(v => v.request_id && !v.planned) ?? [])
 const videoLabel = (v:Video) => v.ip_name + ' · ' + v.handle + ' · ' + v.title + ' V' + v.version_no + ' · ' + v.id.slice(0,8)
 const videos = computed(() => new Map(data.value?.videos.map(v => [v.id, videoLabel(v)])))
-const accounts = computed(() => new Map(data.value?.videos.map(v => [v.platform_account_id, v.handle])))
-const ips = computed(() => new Map(data.value?.videos.map(v => [v.ip_id, v.ip_name])))
-const scripts = computed(() => new Map(data.value?.videos.map(v => [v.id, v.script_id])))
+const parents = computed(() => new Map([...(data.value?.videos ?? []), ...(data.value?.linked_videos ?? [])].map(v => [v.id, v])))
+const filters = ref({plan_q:'', video_q:'', pending:false})
+const activeFilters = ref({...filters.value})
 const generation = ref(0)
 const period = ref('')
 const applied = ref('')
-async function refresh() {
+async function refresh(directory = false, planPage=1, videoPage=1) {
   const query = '?start=' + start.value + '&end=' + end.value
   const label = start.value + ' 至 ' + end.value
   const threshold = limit.value ? '&form_limit=' + encodeURIComponent(limit.value) : ''
-  data.value = await request<Report>('/growth/campaigns' + query + threshold)
+  const search = directory ? activeFilters.value : filters.value
+  const params = new URLSearchParams({plan_q:search.plan_q, video_q:search.video_q, pending:String(search.pending),
+    plan_page:String(planPage), video_page:String(videoPage)})
+  const dateQuery = directory ? applied.value : query
+  const costQuery = directory ? (data.value?.form_limit ? '&form_limit=' + data.value.form_limit : '') : threshold
+  const result = await request<Report>('/growth/campaigns' + dateQuery + costQuery + '&' + params)
+  data.value = result
+  if (!result.videos.some(v => v.id === plan.value.video_id)) plan.value.video_id = ''
+  if (!result.plans.some(p => p.id === editor.value?.id)) editor.value = undefined
+  if (directory) return
+  activeFilters.value = {...search}
   period.value = label
   applied.value = query
   generation.value++
 }
-async function run(action?: () => Promise<void>) {
+async function run(action?: () => Promise<void>, pages?:[number,number]) {
   if (busy.value) return
   busy.value = true
   error.value = message.value = ''
   try {
     if (action) await action()
-    await refresh()
+    if (pages) await refresh(true, ...pages)
+    else await refresh()
   } catch (e) {
     if (e instanceof ApiError && e.status === 401) emit('sessionExpired')
     else error.value = errorMessage(e)
@@ -79,11 +90,27 @@ onMounted(() => run())
       <label>统计开始<input type="date" v-model="start" required></label>
       <label>统计结束<input type="date" v-model="end" :min="start" required></label>
       <label v-if="roles.operator || roles.owner || roles.advertiser">表单成本上限（元）<input v-model="limit" type="number" step="0.01" min="0.01" placeholder="选填，仅试算"></label>
+      <label>计划目录<input type="search" v-model.trim="filters.plan_q" maxlength="120" :disabled="busy" placeholder="按计划名称查找"></label>
+      <label>成片目录<input type="search" v-model.trim="filters.video_q" maxlength="120" :disabled="busy" placeholder="标题、账号、IP 或编号"></label>
+      <label v-if="canPlan"><span><input style="width:auto" type="checkbox" v-model="filters.pending" :disabled="busy"> 仅待填计划成片</span></label>
       <button class="button primary" :disabled="busy">查询</button>
     </form>
     <p v-if="message" class="inline-message success" role="status">{{ message }}</p>
     <p v-if="error" class="inline-message error" role="alert">{{ error }}</p>
     <template v-if="data">
+      <section class="directory-surface dashboard-panel">
+        <p class="page-description">目录筛选和翻页仅改变台账与下拉选项。统计仍覆盖周期内全部可见数据。</p>
+        <nav class="directory-pages" aria-label="投放目录翻页">
+          <div>计划第 {{ data.plan_page }} 页 · {{ data.plans.length }} 条
+            <button class="button secondary" :disabled="busy || data.plan_page===1" @click="run(undefined,[data.plan_page-1,data.video_page])">上页计划</button>
+            <button class="button secondary" :disabled="busy || !data.plan_more" @click="run(undefined,[data.plan_page+1,data.video_page])">下页计划</button>
+          </div>
+          <div>成片第 {{ data.video_page }} 页 · {{ data.videos.length }} 条
+            <button class="button secondary" :disabled="busy || data.video_page===1" @click="run(undefined,[data.plan_page,data.video_page-1])">上页成片</button>
+            <button class="button secondary" :disabled="busy || !data.video_more" @click="run(undefined,[data.plan_page,data.video_page+1])">下页成片</button>
+          </div>
+        </nav>
+      </section>
       <section v-if="data.total" class="directory-surface dashboard-panel">
         <h2>投放概览</h2><p class="page-description">{{ period }}</p>
         <dl class="dashboard-totals">
@@ -93,10 +120,10 @@ onMounted(() => run())
         </dl>
         <SpendTrend :points="data.trend" :limit="data.form_limit" />
       </section>
-      <LeadWorkspace v-if="roles.operator || roles.owner || roles.lead_staff" :session="session" :period="applied" :generation="generation" :videos="videos" :accounts="accounts" :ips="ips" :scripts="scripts" :plans="data.plans" @session-expired="emit('sessionExpired')" />
+      <LeadWorkspace v-if="roles.operator || roles.owner || roles.lead_staff" :session="session" :period="applied" :generation="generation" :videos="videos" :plans="data.plans" @session-expired="emit('sessionExpired')" />
       <section v-if="canPlan" class="directory-surface dashboard-panel">
-        <h2>待填写计划 · {{ pending.length }}</h2>
-        <p v-if="!data.videos.length">请先到排期日历登记成片。</p>
+        <h2>本页待填写计划 · {{ pending.length }}</h2>
+        <p v-if="!data.videos.length">当前目录没有成片，请调整筛选或到排期日历登记成片。</p>
         <button v-for="v in pending" :key="v.id" class="button secondary" @click="plan.video_id = v.id">{{ videoLabel(v) }}</button>
         <form v-if="data.videos.length" class="growth-form" @submit.prevent="run(createPlan)">
           <label>绑定成片<select v-model="plan.video_id" required><option value="">请选择成片</option>
@@ -114,12 +141,12 @@ onMounted(() => run())
         :can-plan="canPlan" :csrf="csrf" @session-expired="emit('sessionExpired')" @imported="run()" />
       <section v-if="data.total" class="directory-surface dashboard-panel">
         <h2>投放台账</h2>
-        <p v-if="!data.plans.length">还没有投放计划。</p>
+        <p v-if="!data.plans.length">当前目录没有匹配的计划。</p>
         <article v-for="p in data.plans" :key="p.id">
           <strong>{{ p.name }} · {{ p.platform }} · {{ p.area }} · {{ statuses[p.status] }}</strong>
-          <p>{{ videos.get(p.video_id) }} · {{ p.starts }} 至 {{ p.ends }}</p>
+          <p>{{ videoLabel(parents.get(p.video_id)!) }} · {{ p.starts }} 至 {{ p.ends }}</p>
           <p>预算 {{ money(p.budget) }}　周期消耗 {{ money(p.cost) }}　曝光 {{ p.impressions }}　点击 {{ p.clicks }}　表单 {{ p.forms }}　表单成本 {{ money(p.form_cost) }}</p>
-          <a v-if="roles.owner || roles.operator" :href="'/scripts/' + scripts.get(p.video_id)">查看关联脚本</a>
+          <a v-if="roles.owner || roles.operator" :href="'/scripts/' + parents.get(p.video_id)?.script_id">查看关联脚本</a>
           <button v-if="p.can_edit" class="button secondary" :disabled="busy" @click="editor={...p}">编辑计划</button>
           <form v-if="editor && editor.id===p.id" class="growth-form" @submit.prevent="run(editPlan)">
             <label>调整区域<input v-model.trim="editor.area" required maxlength="100"></label>
@@ -135,7 +162,7 @@ onMounted(() => run())
         </article>
         <h2>账号每日加权成本</h2>
         <article v-for="r in data.daily" :key="r.day + r.account_id">
-          {{ r.day }} · {{ accounts.get(r.account_id) }} · 消耗 {{ money(r.cost) }} · {{ r.forms }} 张表单 · 每张 {{ money(r.form_cost) }}
+          {{ r.day }} · {{ r.handle }} · 消耗 {{ money(r.cost) }} · {{ r.forms }} 张表单 · 每张 {{ money(r.form_cost) }}
         </article>
         <p v-if="!data.daily.length">统计周期内没有消耗记录。</p>
       </section>
@@ -144,6 +171,8 @@ onMounted(() => run())
 </template>
 
 <style>
+.directory-pages, .directory-pages div {display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:14px}
+.directory-pages {justify-content:space-between; margin-top:12px}
 .growth {display:grid; gap:16px; overflow-wrap:anywhere; grid-template-columns:minmax(0,1fr)}
 .growth-form {display:flex; align-items:end; gap:12px; flex-wrap:wrap; padding:16px 0}
 .growth-form.directory-surface {padding:16px}

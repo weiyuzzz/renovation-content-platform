@@ -5,7 +5,7 @@ from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select, true
+from sqlalchemy import or_, select, true
 
 from app.persistence import tables as db
 from app.services.common import add, audit, DomainError
@@ -108,35 +108,71 @@ def ratio(total, count):
     return str((Decimal(total) / count).quantize(Decimal(".01"), rounding=ROUND_HALF_UP)) if count else None
 
 
-def catalog(conn, actor):
+def video_query(actor):
     v, p, account, version, intent = db.video, db.plan, db.platform_account, db.version, db.ad_request
-    videos = conn.execute(select(
+    return select(
         v.c.id, v.c.platform_account_id, account.c.handle, version.c.title, p.c.ip_id,
         db.ip.c.canonical_name.label("ip_name"), version.c.script_id, version.c.version_no, p.c.version_id,
         intent.c.id.label("request_id"), v.c.published_at,
+        select(db.campaign.c.id).where(db.campaign.c.video_id == v.c.id,
+                                       db.campaign.c.seed_namespace == actor.seed_namespace).exists().label("planned"),
     ).select_from(v.join(p).join(version, version.c.id == p.c.version_id)
                   .join(account, account.c.id == v.c.platform_account_id).join(db.ip, db.ip.c.id == p.c.ip_id).outerjoin(intent)).where(
         v.c.seed_namespace == actor.seed_namespace, p.c.seed_namespace == actor.seed_namespace,
         account.c.seed_namespace == actor.seed_namespace, version.c.seed_namespace == actor.seed_namespace,
         intent.c.seed_namespace == actor.seed_namespace, db.ip.c.seed_namespace == actor.seed_namespace, ip_scope(actor),
-    ).order_by(v.c.published_at.desc())).mappings().all()
-    plans = conn.execute(select(db.campaign).where(
-        db.campaign.c.seed_namespace == actor.seed_namespace, db.campaign.c.video_id.in_(video_ids(actor)),
-    ).order_by(db.campaign.c.name)).mappings().all()
-    return [dict(row) for row in videos], [dict(row) for row in plans]
+    )
+
+
+def video_map(conn, actor, ids):
+    if not ids:
+        return {}
+    return {r.id: dict(r._mapping) for r in conn.execute(video_query(actor).where(db.video.c.id.in_(ids)))}
+
+
+def video_label(row):
+    return f"{row['ip_name']} · {row['handle']} · {row['title']} V{row['version_no']} · {row['id'][:8]}"
+
+
+def catalog(conn, actor, video_page, plan_page, video_q, plan_q, pending):
+    v, c = db.video, db.campaign
+    videos = video_query(actor)
+    if video_q:
+        videos = videos.where(or_(*(col.contains(video_q, autoescape=True) for col in (
+            db.version.c.title, db.ip.c.canonical_name, db.platform_account.c.handle, v.c.id))))
+    if pending:
+        videos = videos.where(db.ad_request.c.id.is_not(None), ~videos.selected_columns.planned)
+    plans = select(c).where(c.c.seed_namespace == actor.seed_namespace, c.c.video_id.in_(video_ids(actor)))
+    if plan_q:
+        plans = plans.where(c.c.name.contains(plan_q, autoescape=True))
+
+    def page(query, number):
+        rows = conn.execute(query.offset((number - 1) * 20).limit(21)).mappings().all()
+        return [dict(row) for row in rows[:20]], len(rows) > 20
+
+    video_rows, video_more = page(videos.order_by(v.c.published_at.desc(), v.c.id), video_page)
+    plan_rows, plan_more = page(plans.order_by(c.c.name, c.c.id), plan_page)
+    return dict(videos=video_rows, plans=plan_rows, video_more=video_more, plan_more=plan_more,
+                video_page=video_page, plan_page=plan_page)
 
 
 def totals():
     return dict(cost=Decimal("0.00"), impressions=0, clicks=0, forms=0)
 
 
-def report(conn, actor, start, end, form_limit=None):
+def report(conn, actor, start, end, form_limit=None, *, video_page=1, plan_page=1,
+           video_q="", plan_q="", pending=False):
     require(actor, "owner", "advertiser", "lead_staff")
     check_range(start, end)
-    videos, plans = catalog(conn, actor)
+    result = catalog(conn, actor, video_page, plan_page, video_q, plan_q, pending)
+    plans = result["plans"]
     if not actor.roles.intersection({"operator", "owner", "advertiser"}):
-        return {"videos": videos, "plans": [{k: p[k] for k in ("id", "name", "video_id")} for p in plans]}
-    parents = {v["id"]: v for v in videos}
+        result["plans"] = [{k: p[k] for k in ("id", "name", "video_id")} for p in plans]
+        return result
+    parents = {v["id"]: v for v in result["videos"]}
+    linked = video_map(conn, actor, {row["video_id"] for row in plans} - parents.keys())
+    parents.update(linked)
+    result["linked_videos"] = list(linked.values())
     indexed = {p["id"]: p for p in plans}
     accounts = defaultdict(totals)
     days = defaultdict(totals)
@@ -146,18 +182,26 @@ def report(conn, actor, start, end, form_limit=None):
             "advertiser" in actor.roles and parents[p["video_id"]]["ip_id"] in actor.ip_ids
         )
         p.update(totals())
-    for row in conn.execute(select(db.spend).where(
-        db.spend.c.seed_namespace == actor.seed_namespace, db.spend.c.day.between(start, end),
-        db.spend.c.campaign_id.in_(select(db.campaign.c.id).where(
-            db.campaign.c.video_id.in_(video_ids(actor)), db.campaign.c.seed_namespace == actor.seed_namespace,
-        )),
-    )).mappings():
-        plan = indexed[row["campaign_id"]]
-        account = parents[plan["video_id"]]["platform_account_id"]
-        for group in (plan, accounts[(row["day"], account)], days[row["day"]], total):
-            for field in total:
-                group[field] += row[field]
-    daily = [dict(day=day, account_id=account, **stats) for (day, account), stats in sorted(accounts.items())]
+    # Directory filters affect selectors only. Read exactly the authorized ledger for totals.
+    s, c, v, a = db.spend, db.campaign, db.video, db.platform_account
+    ledger = select(s.c.campaign_id, s.c.day, s.c.cost, s.c.forms, s.c.clicks, s.c.impressions,
+                    v.c.platform_account_id, a.c.handle).select_from(
+        s.join(c).join(v).join(a, a.c.id == v.c.platform_account_id)
+    ).where(s.c.seed_namespace == actor.seed_namespace, s.c.day.between(start, end),
+            c.c.seed_namespace == actor.seed_namespace, a.c.seed_namespace == actor.seed_namespace,
+            v.c.id.in_(video_ids(actor)))
+    for row in conn.execute(ledger).mappings():
+        plan = indexed.get(row["campaign_id"])
+        account = accounts[(row["day"], row["platform_account_id"], row["handle"])]
+        for field in total:
+            value = row[field]
+            total[field] += value
+            account[field] += value
+            days[row["day"]][field] += value
+            if plan is not None:
+                plan[field] += value
+    daily = [dict(day=day, account_id=account, handle=handle, **stats)
+             for (day, account, handle), stats in sorted(accounts.items())]
     for item in [*plans, *daily, total]:
         item["form_cost"] = ratio(item["cost"], item["forms"])
         item["cost"] = str(item["cost"])
@@ -173,5 +217,5 @@ def report(conn, actor, start, end, form_limit=None):
         # Compare the exact ratio before rounding for display.
         alert = cost > form_limit * forms if forms and form_limit is not None else None
         trend.append(dict(day=day, cost=str(cost), forms=forms, form_cost=ratio(cost, forms), alert=alert))
-    return dict(videos=videos, plans=plans, daily=daily, total=total, trend=trend,
+    return dict(**result, daily=daily, total=total, trend=trend,
                 form_limit=str(form_limit) if form_limit is not None else None)

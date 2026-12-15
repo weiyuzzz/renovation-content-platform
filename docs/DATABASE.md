@@ -136,3 +136,10 @@ RC1 · advertising_request 以 video_id 唯一关联成片，requested_by 指向
 本批未改表，迁移头仍为 20261215_growth_ledger。每个新增接触与 external_ref 同一事务提交。provider 为 lead_xlsx，namespace 为 offline-v1，object_type 为 lead_touch，internal_id 指向触点主键。external_id 与 payload_hash 分别为来源号和规范化行内容的带密钥摘要，使用不同前缀。保留唯一约束，避免文件改名、重新排序或并发写入形成重复触点。不存工作簿、原始行或明文事件号。演练密钥需随库独立备份，轮换须同时处理手机号和导入映射。若未来不能重建来源摘要，需保留旧索引密钥或重新核对来源。
 
 lead.import 只记录统计数，单条接触沿用 lead.touch。lead.export_masked 使用服务端签发的一次性随机事件 ID 作为审计主键。生成工作簿前先在同一事务写审计，重用该确认会触发主键冲突。审计含操作者、时间、数量、脱敏标识及内部客资 ID，不保存确认票据、姓名、电话和文件。记录的是服务端生成结果，不能证明浏览器已保存。
+
+## 20261216_lead_rotation · V2 隔离库
+
+- `ix_touch_history(lead_id, day, sequence)` 支持按客户和接触顺序分页。客资列表简版只统计当前页的触点数量。
+- `lead_key_rotation` 为库级维护记录。generation 是递增整数主键，profiles 和 followups 记录本次重写的档案及跟进条数，created_at 记入库时间。仅最新代的 wrapped_index 保存由新 Fernet 密钥加密的 32 字节查重密钥，旧代清空该列。数据库不存明文主密钥。
+- 无轮换记录时兼容从原密钥派生索引。发生轮换后读取最新代，解密失败或首条电话摘要不匹配则拒绝访问。索引仍用于手机号、来源号和源行摘要，保持历史导入可重放。仅轮换加密密钥不能解决索引密钥泄露。
+- 业务密文重写、代次登记和会话撤销共用事务。Mock 只处理带 seed_namespace 的表，维护记录不参与样本重置。已轮换的库拒绝直接降级，离线生成降级 SQL 也会拒绝。回退须同时恢复轮换前备份与其配套密钥。

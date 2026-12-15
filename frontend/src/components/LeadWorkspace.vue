@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import LeadTouches from "./LeadTouches.vue"
 import LeadImport from "./LeadImport.vue"
 import { download, ApiError, errorMessage, request, write, type Session } from '../api/workspace'
 
-type Touch = { day:string; source:string; video_id:string; campaign_id:string|null }
-type Lead = { assignee_id:string|null; id:string; name:string; phone:string; estate:string; craft:string; revision:number; touches:Touch[];
+type Lead = { assignee_id:string|null; id:string; name:string; phone:string; estate:string; craft:string; revision:number; touch_count:number;
   stage:string; valid:boolean; signed_on:string|null; amount:string|null; designer:string|null; staff:string|null; next_at:string|null }
 type HistoryItem = Pick<Lead,'revision'|'stage'|'staff'|'next_at'|'valid'|'signed_on'|'amount'|'designer'> & {created_at:string}
-type Metrics = { video_id?:string; account_id?:string; ip_id?:string; campaign_id?:string|null; count:number; valid:number; deals:number; cost:string; lead_cost:string|null; acquisition_cost?:string|null }
-const props = defineProps<{ session:Session; generation:number; period:string; videos:Map<string,string>; accounts:Map<string,string>; ips:Map<string,string>; scripts:Map<string,string>; plans:{name:string; id:string}[] }>()
+type Metrics = { label:string; video_id?:string; account_id?:string; ip_id?:string; campaign_id?:string|null; count:number; valid:number; deals:number; cost:string; lead_cost:string|null; acquisition_cost?:string|null }
+const props = defineProps<{ session:Session; generation:number; period:string; videos:Map<string,string>; plans:{name:string; id:string}[] }>()
 const emit = defineEmits<{ sessionExpired:[] }>()
 const roles = props.session.user.roles
 const csrf = props.session.csrf_token
@@ -23,18 +23,13 @@ const filterPhone = ref('')
 const dimension = ref('video')
 const history = ref<{id:string; items:HistoryItem[]; more:boolean; page:number}>()
 const assignment = ref<{id:string; target:string}>()
-function label(row:Metrics) {
-  if (row.ip_id) return props.ips.get(row.ip_id)
-  if (row.account_id) return props.accounts.get(row.account_id)
-  if (row.video_id) return props.videos.get(row.video_id)
-  return props.plans.find(p => p.id === row.campaign_id)?.name ?? '未绑定计划'
-}
+const statsPage = ref(1)
 function displayTime(value:string) {
   return new Date(value).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})
 }
 const page = ref(1)
 const leads = ref<{items:Lead[]; more:boolean; staff:{id:string;display_name:string}[]}>()
-const summary = ref<{items:Metrics[]; total:Metrics; funnel:{contacts:number; valid:number; signed:number; valid_percent:string|null; signed_percent:string|null}}>()
+const summary = ref<{items:Metrics[]; more:boolean; total:Metrics; funnel:{contacts:number; valid:number; signed:number; valid_percent:string|null; signed_percent:string|null}}>()
 const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
 const blank = () => ({ name:'', phone:'', estate:'', craft:'', source:'视频', ref:'', day:today })
 const contact = ref(blank())
@@ -94,12 +89,21 @@ function imported() {
   stage.value = valid.value = search.value = ''
   filter()
 }
+async function loadStats(number:number) {
+  const query = '&model=' + model.value + '&dimension=' + dimension.value + '&page=' + number
+  summary.value = undefined
+  summary.value = await request('/growth/attribution' + props.period + query)
+  statsPage.value = number
+}
+function reportPage(number:number) {
+  void run(() => loadStats(number), false)
+}
 async function load() {
   selected.value = []
   confirmation.value = undefined
-  if (analyse) summary.value = await request('/growth/attribution' + props.period + '&model=' + model.value + '&dimension=' + dimension.value)
+  if (analyse) await loadStats(statsPage.value)
   if (edit) {
-    const query = new URLSearchParams()
+    const query = new URLSearchParams({compact:'true'})
     if (stage.value) query.set('stage', stage.value)
     if (valid.value) query.set('valid', valid.value)
     leads.value = filterPhone.value
@@ -145,7 +149,14 @@ async function save() {
   notice.value = '已保存跟进记录。'
   editor.value = undefined
 }
-watch(() => props.generation, () => run(), {immediate:true})
+watch(() => [props.plans, props.videos], () => {
+  const link = contact.value.ref
+  const key = link.slice(2)
+  if (link && !(link.startsWith('p:') ? props.plans.some(p => p.id===key) : props.videos.has(key))) {
+    contact.value.ref = ''
+  }
+})
+watch(() => props.generation, () => { statsPage.value=1; void run() }, {immediate:true})
 </script>
 
 <template>
@@ -154,11 +165,11 @@ watch(() => props.generation, () => run(), {immediate:true})
   <section v-if="analyse" class="directory-surface dashboard-panel">
     <h2>投放归因</h2>
     <div class="growth-form">
-    <label>归因维度<select v-model="dimension" @change="run()" :disabled="busy">
+    <label>归因维度<select v-model="dimension" @change="reportPage(1)" :disabled="busy">
       <option value="video">成片</option><option value="ip">IP</option><option value="account">账号</option><option value="campaign">计划</option>
     </select></label>
     <label>归因方式
-      <select v-model="model" @change="run()" :disabled="busy">
+      <select v-model="model" @change="reportPage(1)" :disabled="busy">
         <option value="first">首触</option><option value="last">末触</option>
       </select>
     </label>
@@ -179,9 +190,14 @@ watch(() => props.generation, () => run(), {immediate:true})
         <li>同期签约 <strong>{{ summary.funnel.signed }}</strong> · 有效转签约 {{ summary.funnel.signed_percent ? summary.funnel.signed_percent+'%' : '—' }}</li>
       </ol>
       <article v-for="r in summary.items" :key="r.video_id || r.account_id || r.ip_id || r.campaign_id || 'unbound'">
-        <strong>{{ label(r) }}</strong>
+        <strong>{{ r.label }}</strong>
         <p>消耗 {{ money(r.cost) }}　有效 {{ r.valid }} / {{ r.count }}　有效线索成本 {{ money(r.lead_cost) }}　签约 {{ r.deals }}<span v-if="roles.owner">　真实获客成本 {{ money(r.acquisition_cost) }}</span></p>
       </article>
+      <nav v-if="statsPage>1 || summary.more" aria-label="归因翻页">
+        <button class="button secondary" :disabled="busy || statsPage===1" @click="reportPage(statsPage-1)">上一页</button>
+        第 {{ statsPage }} 页
+        <button class="button secondary" :disabled="busy || !summary.more" @click="reportPage(statsPage+1)">下一页</button>
+      </nav>
     </template>
   </section>
   <section v-if="edit" class="directory-surface dashboard-panel">
@@ -239,10 +255,7 @@ watch(() => props.generation, () => run(), {immediate:true})
           <button type="button" class="button secondary" @click="assignment=undefined">取消</button>
         </form>
       </template>
-      <details><summary>{{ l.touches.length }} 次接触</summary>
-        <p v-for="(t,i) in l.touches" :key="i">{{ t.day }} · {{ t.source }} · {{ plans.find(p => p.id === t.campaign_id)?.name }} {{ videos.get(t.video_id) }}
-          <a v-if="roles.operator || roles.owner" :href="'/scripts/' + scripts.get(t.video_id)">查看关联脚本</a></p>
-      </details>
+      <LeadTouches :id="l.id" :key="l.id + l.revision" :count="l.touch_count" @session-expired="emit('sessionExpired')" />
       <p v-if="l.signed_on && roles.operator">客资编号 {{ l.id }}</p>
       <p v-if="l.signed_on">签约 {{ l.signed_on }} · {{ money(l.amount) }} · 设计师 {{ l.designer }}</p>
       <button class="button secondary" :disabled="busy" @click="history?.id===l.id ? history=undefined : run(() => showHistory(l.id,1),false)">

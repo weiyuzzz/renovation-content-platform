@@ -12,7 +12,7 @@ from pydantic import AwareDatetime, Field, model_validator
 from sqlalchemy import case, func, select, true
 
 from app.persistence import tables as db
-from app.services.campaigns import Input, check_range, require, ratio, video_ids, writable_video
+from app.services.campaigns import video_label, video_map, Input, check_range, require, ratio, video_ids, writable_video
 from app.services.common import add, audit, DomainError
 from app.services.publication import lock_record
 
@@ -69,12 +69,22 @@ class Vault:
                 raise ValueError()
             key = settings.lead_key.get_secret_value()
             self.box = Fernet(key)
-            self.lookup = hmac.digest(urlsafe_b64decode(key), b"phone-index-v1", "sha256")
-            # A missing or changed key must not silently split an existing phone index.
-            first = conn.scalar(select(db.lead.c.details).limit(1))
-            if first:
-                self.open(first)
-        except (ValueError, InvalidToken):
+            state = conn.execute(select(db.lead_rotation).order_by(
+                db.lead_rotation.c.generation.desc()).limit(1)).first()
+            self.generation = state.generation if state else 0
+            if state:
+                if not state.wrapped_index:
+                    raise ValueError()
+                self.lookup = self.box.decrypt(state.wrapped_index)
+                if len(self.lookup) != 32:
+                    raise ValueError()
+            else:
+                self.lookup = hmac.digest(urlsafe_b64decode(key), b"phone-index-v1", "sha256")
+            # Losing the wrapped index must never create a second identity for the same number.
+            first = conn.execute(select(db.lead.c.details, db.lead.c.phone_digest).limit(1)).first()
+            if first and self.digest(self.open(first.details)["phone"]) != first.phone_digest:
+                raise ValueError()
+        except (ValueError, KeyError, InvalidToken):
             raise DomainError(503, "LEAD_KEY", "请检查并恢复本库的客资密钥。") from None
 
     def digest(self, phone):
@@ -84,7 +94,10 @@ class Vault:
         return self.box.encrypt(json.dumps(data, ensure_ascii=False).encode()).decode()
 
     def open(self, token):
-        return json.loads(self.box.decrypt(token))
+        try:
+            return json.loads(self.box.decrypt(token))
+        except (ValueError, InvalidToken):
+            raise DomainError(503, "LEAD_KEY", "客资无法解密，请核对密钥与备份。") from None
 
 
 def visible(actor):
@@ -214,7 +227,25 @@ def masked_phone(phone):
     return phone[:3] + "****" + phone[-4:]
 
 
-def listing(conn, actor, vault, stage, page, phone=None, valid=None):
+def touches(conn, actor, key, page):
+    record(conn, actor, key, lock=False)
+    t, c = db.touch, db.campaign
+    query = select(t.c.video_id, t.c.source, t.c.day, c.c.name.label("campaign")).select_from(
+        t.outerjoin(c, (c.c.id == t.c.campaign_id) & (c.c.seed_namespace == actor.seed_namespace))
+    ).where(t.c.lead_id == key, t.c.seed_namespace == actor.seed_namespace)
+    rows = conn.execute(query.order_by(t.c.day, t.c.sequence).offset((page - 1) * 20).limit(21)).mappings().all()
+    videos = video_map(conn, actor, {row["video_id"] for row in rows[:20]})
+    items = []
+    for row in rows[:20]:
+        video = videos[row["video_id"]]
+        item = dict(row, label=video_label(video))
+        if "operator" in actor.roles or "owner" in actor.roles:
+            item["script_id"] = video["script_id"]
+        items.append(item)
+    return dict(items=items, more=len(rows) > 20)
+
+
+def listing(conn, actor, vault, stage, page, phone=None, valid=None, *, compact=False):
     require(actor, "lead_staff")
     table, touch = db.lead, db.touch
     query = select(table).where(table.c.seed_namespace == actor.seed_namespace, visible(actor))
@@ -227,16 +258,21 @@ def listing(conn, actor, vault, stage, page, phone=None, valid=None):
     rows = conn.execute(query.order_by(table.c.created_at.desc(), table.c.id)
                         .offset((page - 1) * 20).limit(21)).mappings().all()
     grouped = {row["id"]: [] for row in rows[:20]}
-    for item in conn.execute(select(touch).where(
-        touch.c.lead_id.in_(grouped.keys()), touch.c.seed_namespace == actor.seed_namespace,
-    ).order_by(touch.c.day, touch.c.sequence)).mappings():
-        grouped[item["lead_id"]].append(dict(item))
+    scope = (touch.c.lead_id.in_(grouped.keys())) & (touch.c.seed_namespace == actor.seed_namespace)
+    if compact:
+        counts = dict(conn.execute(select(touch.c.lead_id, func.count()).where(scope)
+                                   .group_by(touch.c.lead_id)).all())
+    else:
+        for item in conn.execute(select(touch).where(scope).order_by(touch.c.day, touch.c.sequence)).mappings():
+            grouped[item["lead_id"]].append(dict(item))
     items = []
     for row in rows[:20]:
         data = vault.open(row["details"])
         data["phone"] = masked_phone(data["phone"])
+        history_fields = ({"touch_count": counts.get(row["id"], 0)} if compact
+                          else {"touches": grouped[row["id"]]})
         items.append(dict(data, id=row["id"], revision=row["revision"], stage=row["stage"], valid=row["valid"],
-                          assignee_id=row["assignee_id"], signed_on=row["signed_on"], touches=grouped[row["id"]]))
+                          assignee_id=row["assignee_id"], signed_on=row["signed_on"], **history_fields))
     options = [dict(r) for r in conn.execute(staff_options(actor)).mappings()] if "operator" in actor.roles else []
     return dict(items=items, more=len(rows) > 20, staff=options)
 
@@ -282,21 +318,29 @@ def script_deals(conn, actor, script_id, model, page):
     return dict(items=[dict(row) for row in rows[:20]], more=len(rows) > 20)
 
 
-def attribution(conn, actor, start, end, model, dimension="video"):
+def labels(conn, actor, dimension, keys):
+    if dimension == "video":
+        return {k: video_label(row) for k, row in video_map(conn, actor, keys).items()}
+    table, name = {"ip": (db.ip, db.ip.c.canonical_name),
+                   "campaign": (db.campaign, db.campaign.c.name),
+                   "account": (db.platform_account, db.platform_account.c.handle)}[dimension]
+    return dict(conn.execute(select(table.c.id, name).where(
+        table.c.seed_namespace == actor.seed_namespace, table.c.id.in_(keys))).all())
+
+
+def attribution(conn, actor, start, end, model, dimension="video", page=1):
     require(actor, "owner")
     check_range(start, end)
     lead, spend, campaign = db.lead, db.spend, db.campaign
     ranked = ranked_sources(actor, end, model)
     groups = {}
     v, p = db.video, db.plan
-    catalog = {key: {"video": key, "account": account, "ip": ip} for key, account, ip in conn.execute(
-        select(v.c.id, v.c.platform_account_id, p.c.ip_id).join(p).where(
-            v.c.seed_namespace == actor.seed_namespace, p.c.seed_namespace == actor.seed_namespace,
-        )
-    )}
 
-    def stats(video, plan):
-        key = plan if dimension == "campaign" else catalog[video][dimension]
+    def group_column(plan):
+        return {"video": v.c.id, "account": v.c.platform_account_id, "ip": p.c.ip_id,
+                "campaign": plan}[dimension]
+
+    def stats(key):
         if key not in groups:
             groups[key] = {dimension + "_id": key, "count": 0, "valid": 0, "deals": 0, "cost": Decimal("0.00")}
         return groups[key]
@@ -305,29 +349,36 @@ def attribution(conn, actor, start, end, model, dimension="video"):
     signed = lead.c.signed_on.between(start, end)
     # Aggregate only after ranking. A contact linked to several plans counts once.
     converted = 0
+    group_id = group_column(ranked.c.campaign_id)
+    scope = (v.c.seed_namespace == actor.seed_namespace) & (p.c.seed_namespace == actor.seed_namespace)
     aggregates = select(
-        ranked.c.video_id, ranked.c.campaign_id,
+        group_id,
         func.sum(case((in_period, 1), else_=0)),
         func.sum(case((in_period & lead.c.valid, 1), else_=0)),
         func.sum(case((signed, 1), else_=0)),
         func.sum(case((in_period & signed & lead.c.valid, 1), else_=0)),
-    ).join(lead, lead.c.id == ranked.c.lead_id).where(
-        ranked.c.pos == 1, lead.c.seed_namespace == actor.seed_namespace, in_period | signed,
-    ).group_by(ranked.c.video_id, ranked.c.campaign_id)
-    for video, plan, count, valid, deals, same_cohort in conn.execute(aggregates):
+    ).select_from(ranked.join(lead, lead.c.id == ranked.c.lead_id)
+                  .join(v, v.c.id == ranked.c.video_id).join(p)).where(
+        ranked.c.pos == 1, scope, in_period | signed,
+    ).group_by(group_id)
+    for key, count, valid, deals, same_cohort in conn.execute(aggregates):
         converted += int(same_cohort)
-        group = stats(video, plan)
-        group["count"] += int(count)
-        group["valid"] += int(valid)
-        group["deals"] += int(deals)
-    for video, plan, cost in conn.execute(select(campaign.c.video_id, campaign.c.id, spend.c.cost).join(spend).where(
-        spend.c.day.between(start, end), spend.c.seed_namespace == actor.seed_namespace,
-        campaign.c.seed_namespace == actor.seed_namespace,
-    )):
-        stats(video, plan)["cost"] += cost
-    items = list(groups.values())
+        stats(key).update(count=int(count), valid=int(valid), deals=int(deals))
+    costs = select(group_column(campaign.c.id), spend.c.cost).select_from(
+        spend.join(campaign).join(v).join(p)
+    ).where(spend.c.day.between(start, end), spend.c.seed_namespace == actor.seed_namespace,
+            campaign.c.seed_namespace == actor.seed_namespace, scope)
+    for key, cost in conn.execute(costs):
+        stats(key)["cost"] += cost
+    items = sorted(groups.values(), key=lambda r: (-r["deals"], -r["count"], -r["cost"], r[dimension + "_id"] or ""))
     total = {k: sum((g[k] for g in items), Decimal("0.00") if k == "cost" else 0)
              for k in ("cost", "count", "valid", "deals")}
+    offset = (page - 1) * 20
+    more = len(items) > offset + 20
+    items = items[offset:offset + 20]
+    names = labels(conn, actor, dimension, [row[dimension + "_id"] for row in items])
+    for row in items:
+        row["label"] = names.get(row[dimension + "_id"]) or "未绑定计划"
     for group in [*items, total]:
         group["lead_cost"] = ratio(group["cost"], group["valid"])
         if "owner" in actor.roles:
@@ -336,7 +387,7 @@ def attribution(conn, actor, start, end, model, dimension="video"):
     funnel = dict(contacts=total["count"], valid=total["valid"], signed=converted,
                   valid_percent=ratio(total["valid"] * 100, total["count"]),
                   signed_percent=ratio(converted * 100, total["valid"]))
-    return {"items": items, "total": total, "funnel": funnel}
+    return {"items": items, "total": total, "funnel": funnel, "more": more}
 
 
 def phone(conn, actor, key, vault):

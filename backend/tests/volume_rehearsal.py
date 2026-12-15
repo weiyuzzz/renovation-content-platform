@@ -57,3 +57,48 @@ def test_month_and_lead_pages(growth):
             else:
                 assert len(result.json()["items"]) == 20
         print(route, f"median={median(samples):.1f}ms max={max(samples):.1f}ms")
+
+
+def test_large_directory_and_touch_history(growth):
+    from uuid import uuid4
+
+    client, auth, _ = growth
+    route = BASE + "/campaigns?start=2025-09-01&end=2025-09-30"
+    video_id = client.get(route).json()["videos"][0]["id"]
+    lead = client.post(BASE + "/leads", headers=auth, json=dict(
+        name="多触点演练", phone="13900000077", source="视频", day="2025-09-20", video_id=video_id)).json()
+    with client.app.state.engine.begin() as conn:
+        plan = dict(conn.execute(select(db.plan)).mappings().one())
+        video = dict(conn.execute(select(db.video)).mappings().one())
+        campaign = dict(conn.execute(select(db.campaign)).mappings().first())
+        plans = [dict(plan, id=str(uuid4())) for _ in range(2000)]
+        videos = [dict(video, id=str(uuid4()), plan_id=p["id"]) for p in plans]
+        ads = [dict(campaign, id=str(uuid4()), video_id=videos[i % 2000]["id"],
+                    name=f"演练计划{i:05}") for i in range(5000)]
+        events = [dict(id=str(uuid4()), video_id=v["id"], lead_id=lead["id"], day=date(2025, 9, 21),
+                       source="视频", sequence=i+2) for i, v in enumerate(videos)]
+        for table, rows in [(db.plan, plans), (db.video, videos), (db.campaign, ads), (db.touch, events)]:
+            conn.execute(table.insert(), rows)
+        conn.execute(db.lead.update().where(db.lead.c.id == lead["id"]).values(revision=len(events)+1))
+
+    def measure(path):
+        times = []
+        for _ in range(5):
+            start = perf_counter()
+            response = client.get(path)
+            response.raise_for_status()
+            times.append((perf_counter() - start) * 1000)
+        print(path.split("?")[0], f"median={median(times):.1f}ms bytes={len(response.content)}")
+        return response.json()
+
+    first = measure(route)
+    last = measure(route + "&plan_page=251&video_page=101")
+    assert len(first["plans"]) == len(first["videos"]) == 20
+    assert len(last["plans"]) == 2 and len(last["videos"]) == 1
+    assert not last["video_more"] and not last["plan_more"]
+    assert first["total"] == last["total"]
+    row, = measure(BASE + "/leads?compact=true")["items"]
+    assert row["touch_count"] == 2001 and "touches" not in row
+    tail = measure(BASE + "/leads/" + lead["id"] + "/touches?page=101")
+    assert len(tail["items"]) == 1 and not tail["more"]
+    assert tail["items"][0]["video_id"] == videos[-1]["id"]

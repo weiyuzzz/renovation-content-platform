@@ -28,8 +28,13 @@ def fixture_time(value: datetime) -> datetime:
     return value.astimezone(UTC).replace(tzinfo=None) if value.tzinfo else value
 
 
+def dataset_tables():
+    # Operational state (including key rotation) is never counted, seeded or reset.
+    return [table for table in db.metadata.sorted_tables if "seed_namespace" in table.c]
+
+
 def build_rows():
-    rows = {table: [] for table in db.metadata.sorted_tables if table is not db.seed_dataset}
+    rows = {table: [] for table in dataset_tables()}
     actor = fixture_id("user", 1)
 
     def add(table, number=None, **values):

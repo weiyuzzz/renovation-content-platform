@@ -219,3 +219,11 @@ follow = scoped_table(
     Column("revision", Integer, nullable=False), Column("details", Text, nullable=False),
     UniqueConstraint("lead_id", "revision"),
 )
+
+Index("ix_touch_history", touch.c.lead_id, touch.c.day, touch.c.sequence)
+lead_rotation = Table(
+    "lead_key_rotation", metadata, Column("generation", Integer, primary_key=True, autoincrement=False),
+    Column("wrapped_index", Text), Column("profiles", Integer, nullable=False),
+    Column("followups", Integer, nullable=False),
+    Column("created_at", DateTime, server_default=func.now(), nullable=False),
+)

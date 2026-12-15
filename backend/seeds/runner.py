@@ -2,7 +2,7 @@ from sqlalchemy import delete, func, insert, select
 
 from app.core.seed_policy import DATASET, require_seed_target
 from app.persistence import tables
-from seeds.dataset import build_rows
+from seeds.dataset import build_rows, dataset_tables
 
 
 def dataset_counts(connection):
@@ -10,8 +10,7 @@ def dataset_counts(connection):
         table.name: connection.scalar(
             select(func.count()).select_from(table).where(table.c.seed_namespace == DATASET)
         )
-        for table in tables.metadata.sorted_tables
-        if table is not tables.seed_dataset
+        for table in dataset_tables()
     }
 
 
@@ -25,9 +24,8 @@ def initialize(settings, engine, *, reset=False):
             return dataset_counts(connection)
 
         if marker:
-            for table in reversed(tables.metadata.sorted_tables):
-                if table is not tables.seed_dataset:
-                    connection.execute(delete(table).where(table.c.seed_namespace == DATASET))
+            for table in reversed(dataset_tables()):
+                connection.execute(delete(table).where(table.c.seed_namespace == DATASET))
         else:
             connection.execute(insert(tables.seed_dataset).values(name=DATASET))
 
