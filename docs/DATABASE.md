@@ -182,3 +182,10 @@ lead.import 只记录统计数，单条接触沿用 lead.touch。lead.export_mas
 ## V3 A04、A05
 
 无需迁移。读取已发布排期、原发布账号、七日快照和排期关联的脚本版本，预览不写入选题。确认写入 topic，保留 analysis_id、target_ip_id 和 pending 状态。复用 topic.create 审计，新增 assistant.discovery（版本、命中与推荐数）及 assistant.recommend（版本、拆解 ID），审计摘要不含正文、标题、人设或建议 key。
+
+## V3 A06–A08 · 迁移 20261218_model_usage
+
+- model_policy 以 user_id、ip_id 唯一关联账号及 IP。enabled 控制模拟调用，daily_calls 与 budget_fen 为每日次数及模拟金额上限，revision 用于并发更新与预览失效。无记录默认关闭。
+- model_call 按 policy_id、day 建索引，day 按北京时间的调用发起日归属。topic_id 指向选题，script_id 仅采纳时写入。adapter 记录版本，input_tokens、output_tokens、cost_fen 为演练值。reserved 先占用 5 分，结算为 preview 或 comparison，异常为 failed，返回时权限或来源改变为 invalidated。preview 可进入 accepted 或 rejected。reason 仅存枚举或错误码。
+- 审计记录 assistant.policy、assistant.reserve、assistant.settle、assistant.review 及原预览和采纳摘要。上述两张表和审计不保存原始提示、凭据、脚本正文或上游响应。采纳后的脚本沿用原业务表。
+- 演练升级支持 20261216_lead_rotation、20261217_growth_beta 和本次版本，升级前后核对两张表行数，旧版本按零行处理。已有授权数据或无法检查时拒绝降级，须保留升级前完整备份。

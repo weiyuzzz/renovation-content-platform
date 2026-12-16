@@ -3,9 +3,10 @@ import { computed, nextTick, ref } from 'vue'
 import { channels, fields, risks, type ScriptContent } from '../api/content'
 import { ApiError, errorMessage, request, write } from '../api/workspace'
 
-const props = defineProps<{ topicId: string; csrf: string; disabled: boolean; linked: boolean }>()
-const emit = defineEmits<{ sessionExpired: [] }>()
+const props = defineProps<{ modelEnabled: boolean; topicId: string; csrf: string; disabled: boolean; linked: boolean }>()
+const emit = defineEmits<{ sessionExpired: []; usage: [] }>()
 type Preview = {
+  adapter: string; cost_fen: number; usage: null | { prompt_tokens: number; completion_tokens: number }
   title: string; fields: ScriptContent; ticket: string | null; word_version: number
   current: { title: string; fields: ScriptContent; id: string } | null
   matches: { field: string; risk: keyof typeof risks; term: string }[]
@@ -13,6 +14,8 @@ type Preview = {
 const preview = ref<Preview>()
 const busy = ref(false)
 const error = ref('')
+const notice = ref('')
+const reason = ref('facts')
 const confirmed = ref(false)
 const heading = ref<HTMLElement>()
 const path = '/topics/' + props.topicId + '/suggestion'
@@ -35,24 +38,34 @@ const rows = computed(() => {
 function close() {
   preview.value = undefined
   confirmed.value = false
+  reason.value = 'facts'
   error.value = ''
 }
-async function run(accept: boolean) {
+async function run(action: 'offline' | 'simulation' | 'accept' | 'reject') {
   if (busy.value || props.disabled) return
   busy.value = true
   error.value = ''
   try {
-    if (accept) {
+    notice.value = ''
+    if (action === 'reject') {
+      if (!preview.value?.ticket) return
+      await request(path + '/reject', write('POST', {
+        confirmed: true, ticket: preview.value.ticket, reason: reason.value,
+      }, props.csrf))
+      close()
+      notice.value = '已记录不采纳原因，未创建脚本。'
+      return
+    }
+    if (action === 'accept') {
       if (!confirmed.value || !preview.value?.ticket) return
       const result = await request<{id: string; created: boolean}>(path + '/accept',
         write('POST', { confirmed: true, ticket: preview.value.ticket }, props.csrf))
-      if (result.created) {
-        location.assign('/scripts/' + result.id)
-        return
-      }
+      close()
+      location.assign('/scripts/' + result.id)
+      return
     }
     close()
-    preview.value = await request<Preview>(path, write('POST', undefined, props.csrf))
+    preview.value = await request<Preview>(path + '?mode=' + action, write('POST', undefined, props.csrf))
     await nextTick()
     heading.value?.focus({ preventScroll: true })
     heading.value?.scrollIntoView({ block: "start" })
@@ -62,21 +75,27 @@ async function run(accept: boolean) {
     if (e instanceof ApiError && [403,404,409].includes(e.status)) preview.value = undefined
   } finally {
     busy.value = false
+    if (action === 'simulation' || action === 'reject') emit('usage')
   }
 }
 </script>
 
 <template>
   <section class="suggestion" :aria-busy="busy">
-    <button v-if="!preview" type="button" class="button secondary" :disabled="disabled || busy" @click="run(false)">
-      {{ linked ? '对比脚本建议' : '生成脚本建议' }}
-    </button>
+    <div v-if="!preview" class="operations-actions">
+      <button type="button" class="button secondary" :disabled="disabled || busy" @click="run('offline')">
+        {{ linked ? '对比脚本建议' : '生成脚本建议' }}
+      </button>
+      <button v-if="modelEnabled" type="button" class="button secondary" :disabled="disabled || busy"
+        @click="run('simulation')">{{ linked ? '模拟模型对比' : '模拟模型建议' }}</button>
+    </div>
     <div v-else class="sheet">
       <div class="operations-heading">
         <h3 ref="heading" tabindex="-1">{{ preview.current ? '已有脚本 · 仅看差异' : '脚本建议 · 11 个字段' }}</h3>
         <button class="button subtle" :disabled="busy" @click="close">关闭预览</button>
       </div>
-      <p>离线模板 · 仅供参考。请核实现场情况和拍摄授权。</p>
+      <p v-if="preview.usage">本机模拟 · {{ preview.adapter }} · 输入 {{ preview.usage.prompt_tokens }} / 输出 {{ preview.usage.completion_tokens }} token · 模拟计费 {{ preview.cost_fen }} 分。请核实内容与拍摄授权。</p>
+      <p v-else>离线模板 · 仅供参考。请核实现场情况和拍摄授权。</p>
       <p v-if="preview.current">已有内容不会被覆盖。<a :href="'/scripts/' + preview.current.id">打开已有脚本</a></p>
       <div class="check" :class="{ warn: preview.matches.length }">
         通用词库第 {{ preview.word_version }} 版 · {{ preview.matches.length ? '请核对以下用词' : '未命中当前规则' }}
@@ -94,9 +113,16 @@ async function run(accept: boolean) {
       </dl>
       <div v-if="preview.ticket" class="operations-actions">
         <label><input type="checkbox" v-model="confirmed"> 已核对，保存为可编辑草稿（5 分钟内有效）</label>
-        <button class="button primary" :disabled="!confirmed || busy || disabled" @click="run(true)">采纳为草稿</button>
+        <button class="button primary" :disabled="!confirmed || busy || disabled" @click="run('accept')">采纳为草稿</button>
+      </div>
+      <div v-if="preview.ticket && preview.usage" class="operations-actions">
+        <label>不采纳原因<select v-model="reason">
+          <option value="facts">事实待核实</option><option value="style">不符合人设</option><option value="risk">合规风险</option>
+        </select></label>
+        <button type="button" class="button secondary" :disabled="busy || disabled || confirmed" @click="run('reject')">确认不采纳</button>
       </div>
     </div>
+    <p v-if="notice" role="status">{{ notice }}</p>
     <p v-if="error" class="inline-message error" role="alert">{{ error }}</p>
   </section>
 </template>

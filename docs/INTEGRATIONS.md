@@ -53,3 +53,7 @@ app/external/draft_suggestions.py 定义 Generator 和 OfflineGenerator。Brief 
 ## V3.0 Alpha 1 · A03 获权文稿拆解
 
 transcript-v1 只在本机从已脱敏文字提取线索，不访问原视频 URL、下载媒体或调用模型。疑似手机号拦截仅为辅助，使用者仍须先行脱敏并确认授权。真实素材使用范围与模型接入见 Q21。
+
+## 脚本模型演练
+
+[本机适配器](../backend/app/external/model.py)只演练 Chat Completions 消息、结构化脚本与用量字段的子集。传输层只安装 Simulation，无 URL、HTTP 客户端、外部模型账号或密钥入口。验证失败不自动重试。正式接入须依据供应商合同单独映射完成状态、错误码、用量和计费，对授权、出站数据、留存和人工审核另行验收。

@@ -105,6 +105,9 @@ def save_user(connection, actor, body, user_id=None):
     if before is None or access_changed:
         replace_links(connection, actor, db.user_role, user_id, "role_id", [role_ids[code] for code in requested_roles])
         replace_links(connection, actor, db.ip_grant, user_id, "ip_id", requested_ips)
+    if access_changed and actor.seed_namespace is None:
+        from app.services.model_usage import revoke_lost_access
+        revoke_lost_access(connection, actor, user_id, target)
     revoke = access_changed or (before is not None and password is not None)
     if revoke:
         sessions = db.workspace_session if actor.seed_namespace else db.user_session

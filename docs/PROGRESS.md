@@ -221,3 +221,9 @@
 从 676e01c 继续 codex/v3-ai，保留 Draft PR #27。选题池支持按 IP 查看本方成片的播放判定、核对样本缺口、提炼发布版脚本结构、按人设和已有拆解推荐、编导确认入池、生成脚本建议。使用隔离合成数据，未接真实模型或外部平台。
 
 新增 5 项后端用例。执行 python -m pytest -q、python -m pytest -qs tests/volume_rehearsal.py、npm ci、npm run build、HTTP smoke 和 Chromium 工作台、独立账号、试用包回归。手机端验证七日播放 2100 与中位数 700 的边界、取消与确认入池、脚本预览。修复同页确认后列表未更新。试用包备份恢复校验 7 份脚本、3 条模拟客资及 3 条跟进。最终测试数字、CI 和下载链接见 [PR #27](https://github.com/weiyuzzz/renovation-content-platform/pull/27)。后续按 Q05、Q21、Q22 核对正式数据、模型授权、费用和人工审核。
+
+## V3.0 Alpha 1 · A06–A08 模型接入演练
+
+从 18682fe 继续 codex/v3-ai，保持 Draft PR #27。脚本建议增加本机模拟适配、按账号和 IP 授权、额度预留和结算、最近 20 条记录、人工采纳及拒绝原因。移除 IP 写权限同步禁用模型授权。无供应商请求或实际费用。真实接入与账单对账待 Q21、Q23。
+
+本地执行 python -m pytest -q（159 项，含 15 项模型专项）、python -m pytest -qs tests/volume_rehearsal.py（2 项）、python -m alembic upgrade head --sql、npm ci、npm run build、HTTP smoke 和 Chromium 工作台、独立账号、试用包回归，均通过。移动端演练两次模拟用量合计 4 分，第三次被拦截，离线对比可继续。复制升级上一批演练库保留 7 份脚本。新包备份还原核对 8 份脚本、3 条模拟客资、3 条跟进、1 条授权和 2 条调用，外键检查无异常。CI 与下载链接见 [PR #27](https://github.com/weiyuzzz/renovation-content-platform/pull/27)。

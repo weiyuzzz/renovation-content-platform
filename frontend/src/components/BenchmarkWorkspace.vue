@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ModelUsage from './ModelUsage.vue'
 import TopicDiscovery from './TopicDiscovery.vue'
 import TranscriptPreview from './TranscriptPreview.vue'
 import TopicSuggestion from './TopicSuggestion.vue'
@@ -33,6 +34,8 @@ const canImport = computed(() => !!props.session.user.roles.operator)
 const topicStatuses: Record<Status, string> = { pending: '待写', scheduled: '已排期', discarded: '已废弃' }
 const catalog = ref<Catalog>()
 const topics = ref<Topic[]>([])
+const modelIps = ref<string[]>([])
+const panel = ref<InstanceType<typeof ModelUsage>>()
 const ips = ref<IpOption[]>([])
 const writableIps = computed(() => ips.value.filter(ip => ip.can_write))
 const canEdit = (id: string) => writableIps.value.some(ip => ip.id === id)
@@ -88,7 +91,8 @@ async function loadTopics() {
   const params = new URLSearchParams()
   if (topicStatus.value) params.set('status', topicStatus.value)
   if (topicIp.value) params.set('ip_id', topicIp.value)
-  const response = await request<{ items: Topic[]; ips: IpOption[] }>('/topics?' + params)
+  const response = await request<{ items: Topic[]; ips: IpOption[]; model_ips?: string[] }>('/topics?' + params)
+  modelIps.value = response.model_ips || []
   topics.value = response.items
   ips.value = response.ips
   initialized.value = true
@@ -353,6 +357,8 @@ onMounted(() => run(async () => {
         <p>V3 · 脚本助手使用离线模板，采纳后可在脚本工坊编辑。</p>
         <button v-if="canImport" class="button secondary" :disabled="busy" @click="demoTopic">体验防水样例</button>
       </div>
+      <ModelUsage v-if="aiPreviewEnabled && writableIps.length" ref="panel" :ips="writableIps" :session="session"
+        @updated="run(loadTopics)" @session-expired="emit('sessionExpired')" />
       <TopicDiscovery v-if="aiPreviewEnabled && writableIps.length" :ips="writableIps" :initial-ip="topicIp" @adopted="showAdopted"
         :csrf="session.csrf_token" @session-expired="emit('sessionExpired')" />
       <section v-if="initialized" aria-label="选题列表" class="operations-results">
@@ -373,6 +379,7 @@ onMounted(() => run(async () => {
             <a v-for="script in topic.scripts" :key="script.id" :href="'/scripts/' + script.id">{{ script.title }}</a>
           </div>
           <TopicSuggestion v-if="aiPreviewEnabled && canEdit(topic.target_ip_id) && topic.status !== 'discarded'"
+            :model-enabled="modelIps.includes(topic.target_ip_id)" @usage="panel?.refreshUsage()"
             :topic-id="topic.id" :csrf="session.csrf_token" :disabled="busy" :linked="!!topic.scripts.length"
             @session-expired="emit('sessionExpired')" />
         </article>

@@ -331,3 +331,18 @@ POST /api/v1/workspace/benchmark/videos/{video_id}/transcript 只在独立 --ai-
 
 - POST 前缀路径返回 report（起止日期、最少样本、倍数、逐片判定、缺口、结构频次）、has_sources 和 ideas（标题、说明、原因、拆解 ID、对标视频 ID、建议 key）。没有数据时返回空列表。
 - POST 前缀路径加 /accept，仅接受 key 和 confirmed=true。重算当前候选，检查会话、人设、IP、截止日和建议内容。成功只返回新待写选题的 id。重复、失效或来源不再匹配返回 409，字段非法或未确认返回 422，撤权按现有 IP 规则返回 403 或 404。
+
+## V3 A06–A08 · 模拟脚本建议
+
+前缀为 `/api/v1/workspace`。仅独立试用库启用 --ai-preview 时开放。写入需要 CSRF，所有模型操作都要校验会话与目标 IP 写权限。
+
+| 方法和路径 | 合同 |
+| --- | --- |
+| GET /topics | 启用助手时附 model_ips，只列当前账号已启用模拟且可写的 IP |
+| GET /topics/model/{ip_id} | user_id 缺省取本人。操盘手可选该 IP 的启用写账号，编导仅本人。返回 users、user_id、day、reserve_fen、policy、usage 和跨日期最近 20 条 recent，含当前选题标题、调用状态、拒绝原因或错误码、模拟用量及关联脚本状态和修订号 |
+| PUT /topics/model/{ip_id}/{user_id} | 仅操盘手。enabled 布尔值，daily_calls 为 0–1000 整数，budget_fen 为 0–100000 整数，revision 首次为 0，更新必须与现值匹配。成功返回递增版本，冲突 409 |
+| POST /topics/{topic_id}/suggestion | mode 默认 offline。simulation 需额外授权和预留额度。返回原建议结构及 adapter、cost_fen 和 usage（离线时为空）。429 表示次数、预算或限流，502 表示响应失败，504 表示模拟超时。前端保留手动离线入口 |
+| POST /topics/{topic_id}/suggestion/reject | 仅模拟建议，提交原 ticket、confirmed=true 及 reason（facts、style 或 risk）。成功返回 rejected，不建稿，不再允许采纳该票据 |
+| POST /topics/{topic_id}/suggestion/accept | 沿用 ticket 与 confirmed=true，模型建议额外检查策略、归属及记录状态。已有脚本只返回原 ID，禁止覆盖、重复建稿或自动审批 |
+
+采纳后可从原脚本改写历史接口核对 adapter。未采纳预览仅保存摘要，无法通过历史接口重新获取票据或内容。
