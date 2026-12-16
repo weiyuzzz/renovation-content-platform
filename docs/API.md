@@ -312,3 +312,11 @@ GET 根路径的 channels 各自新增 grant 和 schedule。grant 为连接版�
 | /{topic_id}/suggestion/accept | 仅接收 ticket 和 confirmed=true。返回 id 与 created。并发重复操作仅首个创建。当前脚本已存在时不更新。提交审核仍走原 transitions |
 
 票据绑定会话、选题、IP、语气、状态、模板和词库版本。过期、篡改、来源或词库变更返回 409，缺确认 422。适配器限流 429，超时或无效响应 502。无权限返回 403 或 404。预览无脚本写入，审计不记录原文或票据。
+
+## V3.0 Alpha 1 · A02 逐处改写
+
+仅独立试用库显式启用 --ai-preview 时提供。以下路径相对 /api/v1/workspace/scripts/{script_id}/rewrite。要求脚本写入权限与 IP 授权，POST 还需 CSRF。
+
+- POST /preview 接受 expected_revision、check_id、index（命中序号，从零开始）及 occurrence（字段内不重叠出现序号，从零开始，默认 0）。返回规则分类、风险、词库版本、范围、解释、示例、总次数、原片段和前后各至多 38 个字符。无脚本写入。
+- POST /apply 在上述参数上增加 confirmed=true 和 replacement（单行 1–160 字）。服务端重算位置，成功返回复检后的脚本详情。修订、状态、词库冲突或字符边界不明确返回 409，无效选择或替换返回 422。
+- GET /history 按时间倒序返回 items，最多 20 条成功采纳和改写摘要，不返回正文或替换文字。

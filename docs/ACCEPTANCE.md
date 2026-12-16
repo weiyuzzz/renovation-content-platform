@@ -180,3 +180,7 @@ V1.2 · tests/test_growth.py 使用两个成片验证首末触、手机号去重
 关闭助手后复测独立账号及 Mock Chromium 回归。两项容量专项通过。未使用外部模型、真实平台账号、真实客户或生产环境。实际生成质量与模型时延未验收。
 
 本批最终执行 `python -m pytest -q` 通过 128 项，包含 A01 专项 7 项。执行 `python -m pytest -qs tests/volume_rehearsal.py` 通过 2 项。前端 npm ci 和 npm run build 均通过。
+
+## V3.0 Alpha 1 · A02 逐处改写
+
+按[逐处改写步骤](PERSONAL-TRIAL.md)核对重复词、改写预览、剩余命中及历史。Chromium 360 像素宽回归见 frontend/tests/account.mjs 的 V3_PREVIEW 分支。backend/tests/test_rewrite.py 覆盖并发只成功一次、复检失败回滚、高风险拦截、送审后锁定、撤权、词库更新、跨范围同词、嵌套标题、全角字符及开关关闭。未验证真实平台或模型效果。

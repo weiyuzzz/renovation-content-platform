@@ -207,3 +207,7 @@
 从 V2 f2572f2 创建 codex/v3-ai，独立个人试用目录 data/v3-personal-trial。新增防水样例、离线脚本助手、11 字段预览、通用词库命中提示、人工采纳与已有脚本差异。复用现有定稿和权限约束。支持开关关闭后独立回归。见[试用步骤](PERSONAL-TRIAL.md)、[验收记录](ACCEPTANCE.md)和[后续任务](V3-PLAN.md)。
 
 本地 128 项后端测试、npm ci、npm run build、Chromium、打包后移动端脚本流程和 2 项容量专项通过。尚无真实模型或费用调用，真实样本授权与供应商策略待 Q21。下一批 A02 拟处理风险解释和改写建议。
+
+## V3.0 Alpha 1 · A02 逐处改写
+
+沿用 codex/v3-ai 与 Draft PR #27。已支持命中解释、逐处替换、复检与最近 20 条助手记录。使用独立合成数据执行 python -m pytest -q（134 项）、python -m pytest -qs tests/volume_rehearsal.py（2 项）、npm ci、npm run build 和 Chromium 试用包回归，均通过。实际下载包与 CI 结果见 PR。下一项为 A03 获权文稿拆解。

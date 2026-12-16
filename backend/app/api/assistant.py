@@ -22,6 +22,8 @@ VERSION = "offline-v1"
 def install(api, prefix):
     api.state.suggestion_box = Fernet(Fernet.generate_key())
     api.state.generator = OfflineGenerator()
+    from app.api.rewrite import router as rewrite_router
+    api.include_router(rewrite_router, prefix=prefix)
     api.include_router(router, prefix=prefix)
 
 
@@ -122,7 +124,8 @@ def accept(request: Request, topic_id: UUID, body: Accept):
         result = benchmark.topic_draft(conn, actor, topic["id"], suggestion=content)
         check = scripting.scan(conn, actor, scripting.script_record(conn, actor, result["id"]), "general")
         audit(conn, actor, "assistant.accept", "script", result["id"], ip_id=topic["target_ip_id"],
-              after=dict(adapter=VERSION, topic_id=topic["id"], outcome=check["outcome"]))
+              after=dict(adapter=VERSION, topic_id=topic["id"], revision=1, word_version=check["word_version"],
+                         remaining=len(check["matches"]), outcome=check["outcome"]))
         return dict(id=result["id"], created=True)
 
 

@@ -5,7 +5,8 @@ import ScriptMaterials from './ScriptMaterials.vue'
 import type { MaterialReference } from '../api/materials'
 import { chinaTime } from '../api/operations'
 import ScriptDeals from "./ScriptDeals.vue"
-import { growthEnabled, ApiError, errorMessage, request, type Session } from '../api/workspace'
+import RewritePanel from './RewritePanel.vue'
+import { aiPreviewEnabled, growthEnabled, ApiError, errorMessage, request, type Session } from '../api/workspace'
 
 const props = defineProps<{ session: Session; scriptId?: string }>()
 const emit = defineEmits<{ sessionExpired: [] }>()
@@ -123,6 +124,13 @@ async function load() {
     }
   } catch (failure) { problem(failure) }
   finally { loading.value = false }
+}
+
+function afterRewrite(data: Script) {
+  syncForm(data)
+  mediumReason.value = error.value = ''
+  notice.value = '已保存并复检，当前命中 ' + (data.check?.matches.length ?? 0) + ' 项。'
+  if (historyOpen.value) void loadHistory()
 }
 
 async function persist() {
@@ -304,13 +312,16 @@ onMounted(load)
             <template v-if="displayScan">
               <p role="status" class="inline-message" :class="{ error: displayScan.outcome === 'blocked', success: displayScan.outcome === 'clear' }">
                 词库 v{{ displayScan.word_version }} · {{ currentScope }} · {{ displayScan.matches.length }} 项命中</p>
-              <ul v-if="displayScan.matches.length" class="plain-list scan-matches">
+              <ul v-if="displayScan.matches.length && !(aiPreviewEnabled && canEdit)" class="plain-list scan-matches">
                 <li v-for="match in displayScan.matches" :key="match.field + ':' + match.term">
                   <span class="status" :data-status="match.risk">{{ risks[match.risk] }}</span>
                   <span>{{ match.term }} · {{ fieldName(match.field) }}</span>
                 </li>
               </ul>
             </template>
+            <RewritePanel v-if="aiPreviewEnabled && model && canWriteSelectedIp" :script="model"
+                          :scan="canEdit ? displayScan : null" :busy="busy" :csrf="session.csrf_token"
+                          @lock="busy = $event" @saved="afterRewrite" @session-expired="emit('sessionExpired')" />
             <label v-if="canEdit && medium && scope === scan?.scope">中风险说明<textarea v-model="mediumReason" rows="3" maxlength="2000"></textarea></label>
             <details @toggle="event => { if ((event.target as HTMLDetailsElement).open) showWords() }">
               <summary>查看当前词库</summary>

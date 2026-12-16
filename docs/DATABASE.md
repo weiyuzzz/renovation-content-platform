@@ -170,3 +170,7 @@ lead.import 只记录统计数，单条接触沿用 lead.touch。lead.export_mas
 ## A01
 
 无新增表、无迁移，V3 个人试用目录默认为 data/v3-personal-trial。样例复用 external_ref 的 trial / assistant-v1 / topic 映射，选题、拆解与脚本仍沿用原表。预览使用进程临时 Fernet 密钥保护票据，重启失效。审计动作 assistant.preview、assistant.accept 记录模板版本、内部对象、结果或错误码。采纳在同一事务创建草稿、关联选题并记录通用词库检查。
+
+## V3.0 Alpha 1 · A02 逐处改写
+
+无新表或迁移。脚本修订、同范围 compliance_check 与 assistant.rewrite 审计在同一事务内提交。明文脚本仍按原机制保存。助手审计仅记字段、分类、风险、词库版本、范围、修订、检测结论与剩余命中项数。历史读取按命名空间、IP 与脚本过滤，兼容旧 assistant.accept 条目缺少复检摘要。
