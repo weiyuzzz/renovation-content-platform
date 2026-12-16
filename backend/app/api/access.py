@@ -45,7 +45,8 @@ def transaction(request, *, exclusive=False):
             growth = request.url.path.startswith(PATH + "/growth/")
             topics = request.url.path.startswith(PATH + "/topics/") and request.method != "GET"
             rewrite = request.url.path.startswith(PATH + "/scripts/") and "/rewrite/" in request.url.path
-            if (exclusive or growth or topics or rewrite) and connection.dialect.name == "sqlite":
+            benchmark = request.url.path.startswith(PATH + "/benchmark/") and request.method != "GET"
+            if (exclusive or growth or topics or rewrite or benchmark) and connection.dialect.name == "sqlite":
                 # Directory, grants and totals must be read from the same snapshot.
                 connection.exec_driver_sql("BEGIN IMMEDIATE" if exclusive or request.method != "GET" else "BEGIN")
             # Serialize grant changes, including the last-operator check, against active requests.

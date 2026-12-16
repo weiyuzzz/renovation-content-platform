@@ -174,3 +174,7 @@ lead.import 只记录统计数，单条接触沿用 lead.touch。lead.export_mas
 ## V3.0 Alpha 1 · A02 逐处改写
 
 无新表或迁移。脚本修订、同范围 compliance_check 与 assistant.rewrite 审计在同一事务内提交。明文脚本仍按原机制保存。助手审计仅记字段、分类、风险、词库版本、范围、修订、检测结论与剩余命中项数。历史读取按命名空间、IP 与脚本过滤，兼容旧 assistant.accept 条目缺少复检摘要。
+
+## V3.0 Alpha 1 · A03 获权文稿拆解
+
+不新增表或迁移。预览仅写 assistant.transcript 审计，关联视频和目标 IP，摘要只含规则版本和句数。确认填入仅修改浏览器表单，单独保存再写 benchmark_analysis。原文和引用不自动写入拆解、审计或选题，手工写入字段的内容仍按原流程保存。

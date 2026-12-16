@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TranscriptPreview from './TranscriptPreview.vue'
 import TopicSuggestion from './TopicSuggestion.vue'
 import { aiPreviewEnabled, isMock } from '../api/workspace'
 import { computed, onMounted, ref } from 'vue'
@@ -93,6 +94,7 @@ async function loadTopics() {
 }
 
 async function selectVideo(video: Video) {
+  assisted.value = false
   selected.value = video
   analysisReady.value = false
   analyses.value = []
@@ -108,6 +110,15 @@ async function readAnalyses() {
   analysisReady.value = true
 }
 
+const assisted = ref(false)
+function fillAnalysis(fields: Pick<Analysis, 'hook_type' | 'tempo' | 'structure' | 'conversion_action' | 'conclusion'>) {
+  const form = analysisForm.value
+  for (const key of ['hook_type', 'tempo', 'structure', 'conversion_action', 'conclusion'] as const) {
+    if (!form[key].trim()) form[key] = key === 'structure' ? fields.structure.join('\n') : fields[key]
+  }
+  assisted.value = true
+}
+
 function saveAnalysis() {
   if (!selected.value) return
   const id = selected.value.id
@@ -115,6 +126,10 @@ function saveAnalysis() {
     const form = analysisForm.value
     const structure = form.structure.split('\n').map(step => step.trim()).filter(Boolean)
     await request(`/benchmark/videos/${id}/analyses`, write('POST', { ...form, structure }, props.session.csrf_token))
+    if (assisted.value) {
+      assisted.value = false
+      analysisForm.value = { target_ip_id: '', hook_type: '', structure: '', tempo: '', conversion_action: '', conclusion: '' }
+    }
     await readAnalyses()
     notice.value = '拆解已保存，可以转为选题。'
     analysisHeading.value?.focus()
@@ -268,10 +283,16 @@ onMounted(() => run(async () => {
         <form v-if="analysisReady && writableIps.length" class="operations-form operations-detail" @submit.prevent="saveAnalysis">
           <h3>新增拆解</h3>
           <div class="operations-filters">
-            <label>目标 IP<select v-model="analysisForm.target_ip_id" required>
+            <label>目标 IP<select v-model="analysisForm.target_ip_id" :disabled="assisted || busy" required>
               <option value="" disabled>选择 IP</option>
               <option v-for="ip in writableIps" :key="ip.id" :value="ip.id">{{ ip.canonical_name }}</option>
             </select></label>
+          </div>
+          <TranscriptPreview v-if="aiPreviewEnabled && analysisForm.target_ip_id && !assisted"
+            :key="selected.id + analysisForm.target_ip_id" :video="selected.id" :ip="analysisForm.target_ip_id"
+            :csrf="session.csrf_token" :disabled="busy" @fill="fillAnalysis" @session-expired="emit('sessionExpired')" />
+          <p v-if="assisted" role="status">已保留手写内容，请核对下方拆解。尚未保存，目标 IP 已锁定。</p>
+          <div class="operations-filters">
             <label>开头钩子<input v-model="analysisForm.hook_type" required maxlength="80"></label>
             <label>叙事节奏<input v-model="analysisForm.tempo" required maxlength="1000"></label>
             <label>转化动作<input v-model="analysisForm.conversion_action" required maxlength="1000"></label>

@@ -211,3 +211,7 @@
 ## V3.0 Alpha 1 · A02 逐处改写
 
 沿用 codex/v3-ai 与 Draft PR #27。已支持命中解释、逐处替换、复检与最近 20 条助手记录。使用独立合成数据执行 python -m pytest -q（134 项）、python -m pytest -qs tests/volume_rehearsal.py（2 项）、npm ci、npm run build 和 Chromium 试用包回归，均通过。实际下载包与 CI 结果见 PR。下一项为 A03 获权文稿拆解。
+
+## V3.0 Alpha 1 · A03 获权文稿拆解
+
+沿用 codex/v3-ai 和 Draft PR #27。对标库新增本机文稿拆解与逐句引用，人工选择填入空白字段后复用拆解、选题、脚本建议流程。新增 5 项测试。本地 python -m pytest -q 通过 139 项，python -m pytest -qs tests/volume_rehearsal.py 通过 2 项，npm ci、npm run build、Chromium 工作台、独立账号和试用包回归均通过。仅使用合成数据。详见[试用步骤](PERSONAL-TRIAL.md)。后续 A04 先核对统计窗口、样本门槛和结构依据。

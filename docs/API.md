@@ -320,3 +320,7 @@ GET 根路径的 channels 各自新增 grant 和 schedule。grant 为连接版�
 - POST /preview 接受 expected_revision、check_id、index（命中序号，从零开始）及 occurrence（字段内不重叠出现序号，从零开始，默认 0）。返回规则分类、风险、词库版本、范围、解释、示例、总次数、原片段和前后各至多 38 个字符。无脚本写入。
 - POST /apply 在上述参数上增加 confirmed=true 和 replacement（单行 1–160 字）。服务端重算位置，成功返回复检后的脚本详情。修订、状态、词库冲突或字符边界不明确返回 409，无效选择或替换返回 422。
 - GET /history 按时间倒序返回 items，最多 20 条成功采纳和改写摘要，不返回正文或替换文字。
+
+## V3.0 Alpha 1 · A03 获权文稿拆解
+
+POST /api/v1/workspace/benchmark/videos/{video_id}/transcript 只在独立 --ai-preview 试用库注册。需要会话、CSRF、可写目标 IP 与存在的视频。JSON 仅接受 target_ip_id、authorized（布尔真）与 text（1–12000 字符，每句至多 800 字符）。空白、疑似手机号和未确认授权返回 422。返回 version、count、cards 与 fields。每项卡片包含 key、label、tag、number（从 1 开始的句序）和 quote（原文子串）。无匹配时后三项为 null。人工核对后沿用原 analyses、topics 接口保存。

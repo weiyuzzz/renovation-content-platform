@@ -49,3 +49,7 @@ app/external/draft_suggestions.py 定义 Generator 和 OfflineGenerator。Brief 
 ## V3.0 Alpha 1 · A02 逐处改写
 
 改写建议仅使用本机词库分类与固定示例，无外部请求、模型密钥、平台授权或费用。真实模型接入仍受 Q21 约束，检测与审核权保留在现有业务服务。
+
+## V3.0 Alpha 1 · A03 获权文稿拆解
+
+transcript-v1 只在本机从已脱敏文字提取线索，不访问原视频 URL、下载媒体或调用模型。疑似手机号拦截仅为辅助，使用者仍须先行脱敏并确认授权。真实素材使用范围与模型接入见 Q21。

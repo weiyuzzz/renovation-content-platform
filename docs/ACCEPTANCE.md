@@ -184,3 +184,7 @@ V1.2 · tests/test_growth.py 使用两个成片验证首末触、手机号去重
 ## V3.0 Alpha 1 · A02 逐处改写
 
 按[逐处改写步骤](PERSONAL-TRIAL.md)核对重复词、改写预览、剩余命中及历史。Chromium 360 像素宽回归见 frontend/tests/account.mjs 的 V3_PREVIEW 分支。backend/tests/test_rewrite.py 覆盖并发只成功一次、复检失败回滚、高风险拦截、送审后锁定、撤权、词库更新、跨范围同词、嵌套标题、全角字符及开关关闭。未验证真实平台或模型效果。
+
+## V3.0 Alpha 1 · A03 获权文稿拆解
+
+按[个人试用](PERSONAL-TRIAL.md)从防水样例进入来源拆解。frontend/tests/account.mjs 在 360 像素视口检查四条引用、切换文稿清除授权、手写节奏保留、锁定目标 IP、保存拆解、转选题和脚本建议预览。backend/tests/test_transcript.py 检查句序与引用、信息缺失、脱敏、授权声明、CSRF、撤权、未启用时无路由、预览不创建拆解及审计摘要。样例验证不代表能理解任意视频或真实场景。
