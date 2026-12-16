@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { isMock } from '../api/workspace'
+import TopicSuggestion from './TopicSuggestion.vue'
+import { aiPreviewEnabled, isMock } from '../api/workspace'
 import { computed, onMounted, ref } from 'vue'
 import { ApiError, errorMessage, request, write, type Session } from '../api/workspace'
 import { sourceNames, chinaTime, type IpOption, type DataSource } from '../api/operations'
@@ -144,6 +145,17 @@ function updateStatus(event: Event, topic: Topic) {
     topic.status = status
     await loadTopics()
     notice.value = '选题状态已更新。'
+  })
+}
+
+function demoTopic() {
+  if (!window.confirm('在演练 IP 1 下创建模拟对标、拆解与防水选题？重复操作只打开原样例。')) return
+  void run(async () => {
+    const row = await request<{id:string}>('/topics/assistant-demo',
+      write('POST', {confirmed:true}, props.session.csrf_token))
+    topicStatus.value = topicIp.value = ''
+    await loadTopics()
+    requestAnimationFrame(() => document.getElementById('topic-' + row.id)?.focus())
   })
 }
 
@@ -304,6 +316,10 @@ onMounted(() => run(async () => {
         </select></label>
         <button class="button primary" :disabled="busy">筛选选题</button>
       </form>
+      <div v-if="aiPreviewEnabled" class="operations-heading">
+        <p>V3 · 脚本助手使用离线模板，采纳后可在脚本工坊编辑。</p>
+        <button v-if="canImport" class="button secondary" :disabled="busy" @click="demoTopic">体验防水样例</button>
+      </div>
       <section v-if="initialized" aria-label="选题列表" class="operations-results">
         <p v-if="!topics.length">没有符合条件的选题。</p>
         <article v-for="topic in topics" :id="'topic-' + topic.id" :key="topic.id" class="operations-row operations-topic" tabindex="-1">
@@ -321,6 +337,9 @@ onMounted(() => run(async () => {
               class="button primary" :disabled="busy" @click="openDraft(topic)">创建脚本草稿</button>
             <a v-for="script in topic.scripts" :key="script.id" :href="'/scripts/' + script.id">{{ script.title }}</a>
           </div>
+          <TopicSuggestion v-if="aiPreviewEnabled && canEdit(topic.target_ip_id) && topic.status !== 'discarded'"
+            :topic-id="topic.id" :csrf="session.csrf_token" :disabled="busy" :linked="!!topic.scripts.length"
+            @session-expired="emit('sessionExpired')" />
         </article>
       </section>
     </template>

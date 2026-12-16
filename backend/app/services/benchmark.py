@@ -127,7 +127,7 @@ def change_topic_status(connection, actor, topic_id, status):
     return {"status": status}
 
 
-def topic_draft(connection, actor, topic_id):
+def topic_draft(connection, actor, topic_id, *, suggestion: ScriptContent | None = None):
     topic = lock_record(connection, actor, db.topic, topic_id)
     ip_id = topic["target_ip_id"]
     scripting.require_access(actor, ip_id, write=True)
@@ -139,7 +139,7 @@ def topic_draft(connection, actor, topic_id):
     ).order_by(db.script.c.created_at, db.script.c.id).limit(1).with_for_update())
     if existing:
         return {"id": existing}
-    content = ScriptContent(
+    content = suggestion or ScriptContent(
         content_provider=None, construction_phase=None, main_content=topic["description"],
         opening=None, middle=None, ending=None, compliance_checklist=[],
         platform_copy=PlatformCopy(douyin=None, xiaohongshu=None, wechat_moments=None),

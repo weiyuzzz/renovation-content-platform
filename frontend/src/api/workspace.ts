@@ -1,3 +1,4 @@
+export let aiPreviewEnabled = false
 export let connectionsEnabled = false
 export let growthEnabled = false
 export let isMock = false
@@ -11,6 +12,7 @@ export async function loadRuntime() {
   if (!['mock', 'account'].includes(runtime.mode)) throw new Error('Unknown workspace')
   growthEnabled = runtime.growth === true
   connectionsEnabled = growthEnabled && runtime.connections === true
+  aiPreviewEnabled = connectionsEnabled && runtime.ai_preview === true
   isMock = runtime.mode === 'mock'
   base = isMock ? '/api/v1/mock/workspace' : '/api/v1/workspace'
   environmentName = isMock ? '测试环境' : runtime.environment === 'production' ? '正式环境'

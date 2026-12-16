@@ -1,7 +1,7 @@
 # 家装多 IP 内容投放管理平台
 
-[V2.0 Beta 2 个人试用与接入指南](docs/PERSONAL-TRIAL.md) · 本机演练飞书脚本、抖音播放、巨量消耗及企微客资。
-[V3 开发准备与验收范围](docs/V3-PLAN.md) · 当前试用包未启用 AI。
+[V3.0 Alpha 1 个人试用与接入指南](docs/PERSONAL-TRIAL.md) · 本机演练飞书脚本、抖音播放、巨量消耗及企微客资。
+[V3 开发准备与验收范围](docs/V3-PLAN.md) · 通过 `python start_trial.py --ai-preview` 启用独立本机模板演练。暂未调用真实模型。
 
 二期请使用独立目录，先阅读 [投放与客资演练](docs/GROWTH.md)。
 V1.0 RC3 隔离演练请先阅读 [候选版说明](docs/RELEASE-V1.md) 和 [独立账号启动步骤](docs/ACCOUNT-REHEARSAL.md)。

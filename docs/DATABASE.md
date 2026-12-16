@@ -166,3 +166,7 @@ lead.import 只记录统计数，单条接触沿用 lead.touch。lead.export_mas
 ## G25–G26 收尾
 
 无表结构变更。新增 trial.{provider}.schedule 和 trial.{provider}.scheduled 审计动作。会话任务不持久化，数据库只保留操作和预检摘要。停服恢复核验增加 lead_follow 数量与逐条解密。--verify-backup 与 --upgrade-from 互斥，前者仅在临时副本执行相同恢复流程。
+
+## A01
+
+无新增表、无迁移，V3 个人试用目录默认为 data/v3-personal-trial。样例复用 external_ref 的 trial / assistant-v1 / topic 映射，选题、拆解与脚本仍沿用原表。预览使用进程临时 Fernet 密钥保护票据，重启失效。审计动作 assistant.preview、assistant.accept 记录模板版本、内部对象、结果或错误码。采纳在同一事务创建草稿、关联选题并记录通用词库检查。

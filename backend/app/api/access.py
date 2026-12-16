@@ -43,7 +43,8 @@ def transaction(request, *, exclusive=False):
     try:
         with engine.begin() as connection:
             growth = request.url.path.startswith(PATH + "/growth/")
-            if (exclusive or growth) and connection.dialect.name == "sqlite":
+            topics = request.url.path.startswith(PATH + "/topics/") and request.method != "GET"
+            if (exclusive or growth or topics) and connection.dialect.name == "sqlite":
                 # Directory, grants and totals must be read from the same snapshot.
                 connection.exec_driver_sql("BEGIN IMMEDIATE" if exclusive or request.method != "GET" else "BEGIN")
             # Serialize grant changes, including the last-operator check, against active requests.

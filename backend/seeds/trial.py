@@ -16,8 +16,8 @@ from seeds.trial_upgrade import upgrade, verify_backup
 from seeds.rehearsal import BACKEND, prepare
 
 
-def local_app(settings, dist):
-    api = create_app(settings)
+def local_app(settings, dist, *, ai_preview=False):
+    api = create_app(settings, ai_preview=ai_preview)
     api.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
     api.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
 
@@ -32,7 +32,7 @@ def local_app(settings, dist):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--directory", type=Path, default=BACKEND.parent / "data" / "v2-personal-trial")
+    parser.add_argument("--directory", type=Path, default=BACKEND.parent / "data" / "v3-personal-trial")
     parser.add_argument("--port", type=int, default=15152)
     parser.add_argument("--feishu", action="store_true", help="本次运行临时输入飞书只读应用参数")
     parser.add_argument("--douyin", action="store_true", help="本次运行临时输入抖音授权参数")
@@ -42,6 +42,7 @@ def main():
     recovery.add_argument("--verify-backup", type=Path, help="在临时目录还原并验证已停服的演练备份，然后退出")
     recovery.add_argument("--upgrade-from", type=Path, help="复制并校验已停机的旧版 V2 个人演练目录")
     parser.add_argument("--install-only", action="store_true", help="完成安装或升级后退出")
+    parser.add_argument("--ai-preview", action="store_true", help="启用 V3 离线选题建议")
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("请指定有效端口。")
@@ -79,7 +80,7 @@ def main():
     if args.install_only:
         print("本机演练环境初始化完成。")
         return
-    api = local_app(settings, dist)
+    api = local_app(settings, dist, ai_preview=args.ai_preview)
     api.state.trial_origin = f"http://127.0.0.1:{args.port}"
     credentials = api.state.trial_credentials
     if args.feishu or args.feishu_oauth:
@@ -97,7 +98,8 @@ def main():
         credentials.douyin_handle = getpass("已授权账号对应的抖音号 ").strip()
         credentials.douyin_open_id = SecretStr(getpass("抖音 open_id ").strip())
         credentials.douyin_access_token = SecretStr(getpass("抖音 access_token ").strip())
-    print(f"本机演练入口 http://127.0.0.1:{args.port}/connections   用户名 operator", flush=True)
+    entry = "topics" if args.ai_preview else "connections"
+    print(f"本机演练入口 http://127.0.0.1:{args.port}/{entry}   用户名 operator", flush=True)
     uvicorn.run(api, host="127.0.0.1", port=args.port, access_log=False)
 
 

@@ -300,3 +300,15 @@ RC1 · 登记发布接受可选布尔 advertise，默认 false。详情 video.ad
 在 G21 前缀下新增 POST /{provider}/schedule。操盘手带 CSRF，正文传 confirmed 布尔真、当前 channels 中的 grant 版本、mode（mock、oauth 或 off）、minutes（5 或 15，默认 5）。返回 active。只有与当前连接匹配的模式可开启。重复启动、授权变更、使用启动凭据均拒绝，返回 409。off 只停止任务，保留连接。暂停后可重新开启。
 
 GET 根路径的 channels 各自新增 grant 和 schedule。grant 为连接版本标识，不可用于平台鉴权。schedule 为空表示关闭，否则含 minutes、next_seconds、paused 和最近 result。成功摘要含 total、count、attempts、more、blocked，失败给出 code。后台不签发写入票据。
+
+## V3 A01 · 独立演练
+
+仅 runtime.ai_preview 为真时注册。前缀 `/api/v1/workspace/topics`，全部 POST 需登录与 CSRF。
+
+| 路径 | 合同 |
+| --- | --- |
+| /assistant-demo | 操盘手显式提交 confirmed=true，在演练 IP 1 下创建一套合成样例，重复返回相同选题 id |
+| /{topic_id}/suggestion | 服务端加载选题与对应 IP，复核写权限、状态与来源。返回 title、fields、通用词库版本 word_version、matches、outcome。已有脚本返回 current 且 ticket 为空，否则返回 5 分钟票据 |
+| /{topic_id}/suggestion/accept | 仅接收 ticket 和 confirmed=true。返回 id 与 created。并发重复操作仅首个创建。当前脚本已存在时不更新。提交审核仍走原 transitions |
+
+票据绑定会话、选题、IP、语气、状态、模板和词库版本。过期、篡改、来源或词库变更返回 409，缺确认 422。适配器限流 429，超时或无效响应 502。无权限返回 403 或 404。预览无脚本写入，审计不记录原文或票据。
