@@ -50,22 +50,22 @@ jobs:
           trap 'kill "$api_pid" "$web_pid" 2>/dev/null || true' EXIT
           curl --fail --silent --show-error --retry 12 --retry-delay 1 --retry-connrefused http://127.0.0.1:15151/api/v1/ready
           P0_BROWSER_URL=http://127.0.0.1:15152 node frontend/tests/account.mjs
-      - name: Verify local trial bundle for V2
-        if: github.head_ref == 'codex/v2-growth' && github.event.pull_request.head.repo.full_name == github.repository
+      - name: Verify local trial bundle for V3
+        if: github.head_ref == 'codex/v3-ai' && github.event.pull_request.head.repo.full_name == github.repository
         shell: bash
         run: |
           python scripts/package-trial.py "$RUNNER_TEMP/trial"
           export REHEARSAL_PASSWORD="$(openssl rand -hex 24)"
-          (cd "$RUNNER_TEMP/trial/backend" && exec python -B -m seeds.trial --port 15153 --directory "$RUNNER_TEMP/personal-db") &
+          (cd "$RUNNER_TEMP/trial/backend" && exec python -B -m seeds.trial --ai-preview --port 15153 --directory "$RUNNER_TEMP/personal-db") &
           api_pid=$!
           trap 'kill "$api_pid" 2>/dev/null || true' EXIT
           curl --fail --silent --show-error --retry 15 --retry-connrefused http://127.0.0.1:15153/api/v1/ready
-          P0_BROWSER_URL=http://127.0.0.1:15153 node frontend/tests/account.mjs
+          V3_PREVIEW=1 P0_BROWSER_URL=http://127.0.0.1:15153 node frontend/tests/account.mjs
       - name: Personal trial without data or secrets
-        if: github.head_ref == 'codex/v2-growth' && github.event.pull_request.head.repo.full_name == github.repository
+        if: github.head_ref == 'codex/v3-ai' && github.event.pull_request.head.repo.full_name == github.repository
         uses: actions/upload-artifact@v4
         with:
-          name: zhuzuo-v2-personal-trial
+          name: zhuzuo-v3-personal-trial
           path: ${{ runner.temp }}/trial/
           retention-days: 30
           if-no-files-found: error

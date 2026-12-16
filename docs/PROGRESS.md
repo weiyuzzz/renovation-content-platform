@@ -201,3 +201,37 @@
 从 edbd3c0 继续。补齐手动开启的后台定时预检、单次授权版本绑定、失败暂停、停止和移动端结果核对。新增停服备份试恢复及加密跟进历史校验，无数据库迁移。121 项后端、2 项容量、前端构建、两种浏览器模式和打包后演练通过。见[验收记录](ACCEPTANCE.md)。
 
 保持 V1 和 V2 分离。V2 个人演练范围收尾，未发布正式版。下一阶段按 [V3 准备计划](V3-PLAN.md) 独立开发。当前未接入模型或使用真实平台授权及甲方数据。
+
+## V3.0 Alpha 1 · A01
+
+从 V2 f2572f2 创建 codex/v3-ai，独立个人试用目录 data/v3-personal-trial。新增防水样例、离线脚本助手、11 字段预览、通用词库命中提示、人工采纳与已有脚本差异。复用现有定稿和权限约束。支持开关关闭后独立回归。见[试用步骤](PERSONAL-TRIAL.md)、[验收记录](ACCEPTANCE.md)和[后续任务](V3-PLAN.md)。
+
+本地 128 项后端测试、npm ci、npm run build、Chromium、打包后移动端脚本流程和 2 项容量专项通过。尚无真实模型或费用调用，真实样本授权与供应商策略待 Q21。下一批 A02 拟处理风险解释和改写建议。
+
+## V3.0 Alpha 1 · A02 逐处改写
+
+沿用 codex/v3-ai 与 Draft PR #27。已支持命中解释、逐处替换、复检与最近 20 条助手记录。使用独立合成数据执行 python -m pytest -q（134 项）、python -m pytest -qs tests/volume_rehearsal.py（2 项）、npm ci、npm run build 和 Chromium 试用包回归，均通过。实际下载包与 CI 结果见 PR。下一项为 A03 获权文稿拆解。
+
+## V3.0 Alpha 1 · A03 获权文稿拆解
+
+沿用 codex/v3-ai 和 Draft PR #27。对标库新增本机文稿拆解与逐句引用，人工选择填入空白字段后复用拆解、选题、脚本建议流程。新增 5 项测试。本地 python -m pytest -q 通过 139 项，python -m pytest -qs tests/volume_rehearsal.py 通过 2 项，npm ci、npm run build、Chromium 工作台、独立账号和试用包回归均通过。仅使用合成数据。详见[试用步骤](PERSONAL-TRIAL.md)。后续 A04 先核对统计窗口、样本门槛和结构依据。
+
+## V3.0 Alpha 1 · A04、A05 离线闭环
+
+从 676e01c 继续 codex/v3-ai，保留 Draft PR #27。选题池支持按 IP 查看本方成片的播放判定、核对样本缺口、提炼发布版脚本结构、按人设和已有拆解推荐、编导确认入池、生成脚本建议。使用隔离合成数据，未接真实模型或外部平台。
+
+新增 5 项后端用例。执行 python -m pytest -q、python -m pytest -qs tests/volume_rehearsal.py、npm ci、npm run build、HTTP smoke 和 Chromium 工作台、独立账号、试用包回归。手机端验证七日播放 2100 与中位数 700 的边界、取消与确认入池、脚本预览。修复同页确认后列表未更新。试用包备份恢复校验 7 份脚本、3 条模拟客资及 3 条跟进。最终测试数字、CI 和下载链接见 [PR #27](https://github.com/weiyuzzz/renovation-content-platform/pull/27)。后续按 Q05、Q21、Q22 核对正式数据、模型授权、费用和人工审核。
+
+## V3.0 Alpha 1 · A06–A08 模型接入演练
+
+从 18682fe 继续 codex/v3-ai，保持 Draft PR #27。脚本建议增加本机模拟适配、按账号和 IP 授权、额度预留和结算、最近 20 条记录、人工采纳及拒绝原因。移除 IP 写权限同步禁用模型授权。无供应商请求或实际费用。真实接入与账单对账待 Q21、Q23。
+
+本地执行 python -m pytest -q（159 项，含 15 项模型专项）、python -m pytest -qs tests/volume_rehearsal.py（2 项）、python -m alembic upgrade head --sql、npm ci、npm run build、HTTP smoke 和 Chromium 工作台、独立账号、试用包回归，均通过。移动端演练两次模拟用量合计 4 分，第三次被拦截，离线对比可继续。复制升级上一批演练库保留 7 份脚本。新包备份还原核对 8 份脚本、3 条模拟客资、3 条跟进、1 条授权和 2 条调用，外键检查无异常。CI 与下载链接见 [PR #27](https://github.com/weiyuzzz/renovation-content-platform/pull/27)。
+
+## V3.0 Alpha 1 · A09–A13、G27、UI01–02、OPS01
+
+从 c283137 继续 codex/v3-ai，保持 Draft PR #27。完成 Chat Completions 传输与本机合同模拟、按 IP 的方案和提示词版本、脚本差异化、四组合成样例评估、飞书与抖音只读计划持久化。工作台增加授权分组导航和选题查找，手机支持遮罩、焦点回退和更大的操作区。增加独立保护模式 Compose、启动检查与监控。真实模型、第三方授权、真实数据验收、告警外发与生产上线均未执行。
+
+本地 python -m pytest -q 通过 166 项，python -m pytest -qs tests/volume_rehearsal.py 通过 2 项。MySQL 迁移 SQL 生成、npm ci、npm run build、HTTP smoke、Chromium 工作台、独立账号与 V3 试用包通过。360 像素宽度完成查找、样例评估、模板发布、模拟拒绝与采纳。旧库复制升级核对 8 份脚本与 3 条客资。新库备份试恢复核对 8 份脚本、3 条客资、3 条跟进、1 个模板版本、1 条调用授权和 2 条调用，登录已清除，外键检查通过。
+
+本地两套发布 Compose 配置校验通过。云机容器构建遇到证书和磁盘限制，完整镜像启动、HTTPS MinIO、Web 代理与故障告警另交 Compose profiles 检查。结果与最新试用包见 [PR #27](https://github.com/weiyuzzz/renovation-content-platform/pull/27)。

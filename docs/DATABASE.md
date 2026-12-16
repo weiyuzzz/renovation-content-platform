@@ -166,3 +166,32 @@ lead.import 只记录统计数，单条接触沿用 lead.touch。lead.export_mas
 ## G25–G26 收尾
 
 无表结构变更。新增 trial.{provider}.schedule 和 trial.{provider}.scheduled 审计动作。会话任务不持久化，数据库只保留操作和预检摘要。停服恢复核验增加 lead_follow 数量与逐条解密。--verify-backup 与 --upgrade-from 互斥，前者仅在临时副本执行相同恢复流程。
+
+## A01
+
+无新增表、无迁移，V3 个人试用目录默认为 data/v3-personal-trial。样例复用 external_ref 的 trial / assistant-v1 / topic 映射，选题、拆解与脚本仍沿用原表。预览使用进程临时 Fernet 密钥保护票据，重启失效。审计动作 assistant.preview、assistant.accept 记录模板版本、内部对象、结果或错误码。采纳在同一事务创建草稿、关联选题并记录通用词库检查。
+
+## V3.0 Alpha 1 · A02 逐处改写
+
+无新表或迁移。脚本修订、同范围 compliance_check 与 assistant.rewrite 审计在同一事务内提交。明文脚本仍按原机制保存。助手审计仅记字段、分类、风险、词库版本、范围、修订、检测结论与剩余命中项数。历史读取按命名空间、IP 与脚本过滤，兼容旧 assistant.accept 条目缺少复检摘要。
+
+## V3.0 Alpha 1 · A03 获权文稿拆解
+
+不新增表或迁移。预览仅写 assistant.transcript 审计，关联视频和目标 IP，摘要只含规则版本和句数。确认填入仅修改浏览器表单，单独保存再写 benchmark_analysis。原文和引用不自动写入拆解、审计或选题，手工写入字段的内容仍按原流程保存。
+
+## V3 A04、A05
+
+无需迁移。读取已发布排期、原发布账号、七日快照和排期关联的脚本版本，预览不写入选题。确认写入 topic，保留 analysis_id、target_ip_id 和 pending 状态。复用 topic.create 审计，新增 assistant.discovery（版本、命中与推荐数）及 assistant.recommend（版本、拆解 ID），审计摘要不含正文、标题、人设或建议 key。
+
+## V3 A06–A08 · 迁移 20261218_model_usage
+
+- model_policy 以 user_id、ip_id 唯一关联账号及 IP。enabled 控制模拟调用，daily_calls 与 budget_fen 为每日次数及模拟金额上限，revision 用于并发更新与预览失效。无记录默认关闭。
+- model_call 按 policy_id、day 建索引，day 按北京时间的调用发起日归属。topic_id 指向选题，script_id 仅采纳时写入。adapter 记录版本，input_tokens、output_tokens、cost_fen 为演练值。reserved 先占用 5 分，结算为 preview 或 comparison，异常为 failed，返回时权限或来源改变为 invalidated。preview 可进入 accepted 或 rejected。reason 仅存枚举或错误码。
+- 审计记录 assistant.policy、assistant.reserve、assistant.settle、assistant.review 及原预览和采纳摘要。上述两张表和审计不保存原始提示、凭据、脚本正文或上游响应。采纳后的脚本沿用原业务表。
+- 演练升级支持 20261216_lead_rotation、20261217_growth_beta 和本次版本，升级前后核对两张表行数，旧版本按零行处理。已有授权数据或无法检查时拒绝降级，须保留升级前完整备份。
+
+## 20261219_studio
+
+由 20261218_model_usage 升级。studio_revision 以 ip_id、revision 唯一，actor_id 记录发布人，settings 只存模型标识、超时与提示词选项。preflight_task 以 user_id、provider 唯一，保存 session_id 引用、模式、间隔、到期、下次时间、暂停、结果摘要和 90 秒执行租约。会话引用不存登录令牌，不设强外键以保留登出后的计划摘要。过期或无会话时无法自动执行。不持久化平台凭据、样本或原始响应。
+
+两表非空时拒绝直接降级。复制升级比对两表计数并清空登录，恢复后需重新授权。生产迁移工具见[部署与监控](DEPLOYMENT.md)。

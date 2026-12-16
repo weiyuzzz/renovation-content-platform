@@ -176,7 +176,7 @@ def strings(values, prefix):
             yield from strings(value, f"{prefix}.{index}")
 
 
-def scan(connection, actor, row, scope, *, purpose="preview", medium_reason=""):
+def rule_hits(connection, actor, row, scope):
     word_set, terms = current_word_set(connection, actor, scope)
     content = {"title": row["title"], **{key: row["draft_content"].get(key) for key in SCAN_FIELDS}}
     matches = []
@@ -184,10 +184,22 @@ def scan(connection, actor, row, scope, *, purpose="preview", medium_reason=""):
         for term in terms:
             normalized = normalize("NFKC", term["normalized_term"]).casefold()
             if normalized and normalized in body:
-                matches.append({"field": field.lstrip("."), "term": term["term"], "risk": term["risk"]})
+                matches.append({"field": field.lstrip("."), "term": term["term"], "risk": term["risk"],
+                                "category": term["category"], "platform_scope": term["platform_scope"]})
     matches.sort(key=lambda match: (RISK_ORDER[match["risk"]], match["field"], match["term"]))
+    return word_set, matches
+
+
+def assess(connection, actor, row, scope, medium_reason=""):
+    word_set, hits = rule_hits(connection, actor, row, scope)
+    matches = [{key: hit[key] for key in ("field", "term", "risk")} for hit in hits]
     risks = {match["risk"] for match in matches}
     outcome = "blocked" if "high" in risks else "needs_reason" if "medium" in risks and not medium_reason else "clear"
+    return word_set, matches, outcome
+
+
+def scan(connection, actor, row, scope, *, purpose="preview", medium_reason=""):
+    word_set, matches, outcome = assess(connection, actor, row, scope, medium_reason)
     check_id = add(connection, db.compliance_check, actor, script_id=row["id"], word_set_id=word_set["id"],
                    actor_id=actor.id, draft_revision=row["revision"], scope=scope, purpose=purpose,
                    outcome=outcome, matches=matches, medium_reason=medium_reason or None)

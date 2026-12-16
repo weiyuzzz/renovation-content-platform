@@ -21,6 +21,8 @@ class Schedule:
     due: float = field(default_factory=monotonic)
     result: dict | None = None
     paused: bool = False
+    key: str = ""
+    lease: str = ""
 
     def status(self):
         return dict(minutes=self.minutes, paused=self.paused, result=self.result,

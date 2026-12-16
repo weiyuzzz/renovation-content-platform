@@ -21,7 +21,7 @@ def storage_errors():
 
 
 class ObjectStore:
-    def __init__(self, settings):
+    def __init__(self, settings, *, probe=False):
         if not settings.minio_access_key or not settings.minio_secret_key:
             raise ValueError("Configure both MinIO access and secret keys.")
         self.bucket = settings.object_store_bucket
@@ -29,7 +29,8 @@ class ObjectStore:
             "s3", endpoint_url=settings.minio_endpoint, region_name="us-east-1",
             aws_access_key_id=settings.minio_access_key.get_secret_value(),
             aws_secret_access_key=settings.minio_secret_key.get_secret_value(),
-            config=Config(s3={"addressing_style": "path"}, connect_timeout=4, read_timeout=60,
+            config=Config(s3={"addressing_style": "path"}, connect_timeout=4, read_timeout=4 if probe else 60,
+                          retries={"total_max_attempts": 1} if probe else None,
                           request_checksum_calculation="when_required", response_checksum_validation="when_required"),
         )
 

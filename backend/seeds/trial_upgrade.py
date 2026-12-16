@@ -1,4 +1,4 @@
-"""Copy a stopped personal V2 trial into a new directory. Never migrate the source."""
+"""Copy a stopped personal trial into a new directory. Never migrate the source."""
 from contextlib import closing
 from pathlib import Path
 import shutil
@@ -14,12 +14,20 @@ from app.services.leads import Vault
 from seeds.rehearsal import prepare
 
 DATABASE = "accounts_test.sqlite"
-SUPPORTED = {"20261216_lead_rotation", "20261217_growth_beta"}
+SUPPORTED = {"20261216_lead_rotation", "20261217_growth_beta", "20261218_model_usage", "20261219_studio"}
 
 
 def counts(conn):
-    return {name: conn.execute(f"SELECT count(*) FROM {name}").fetchone()[0]
+    result = {name: conn.execute(f"SELECT count(*) FROM {name}").fetchone()[0]
             for name in ("user_account", "script", "material", "sales_lead", "lead_touch", "lead_follow", "ad_campaign", "campaign_spend")}
+
+    version = conn.execute("SELECT version_num FROM alembic_version").fetchone()[0]
+    for name in ("model_policy", "model_call"):
+        result[name] = (conn.execute(f"SELECT count(*) FROM {name}").fetchone()[0]
+                        if version in ("20261218_model_usage", "20261219_studio") else 0)
+    for name in ("studio_revision", "preflight_task"):
+        result[name] = conn.execute(f"SELECT count(*) FROM {name}").fetchone()[0] if version == "20261219_studio" else 0
+    return result
 
 
 def verify(settings):
@@ -65,7 +73,7 @@ def upgrade(source, target):
         with closing(sqlite3.connect(db_file.as_uri() + "?mode=ro&immutable=1", uri=True)) as old:
             version, = old.execute("SELECT version_num FROM alembic_version").fetchall()
             if version[0] not in SUPPORTED or old.execute("SELECT 1 FROM seed_dataset LIMIT 1").fetchone():
-                raise ValueError("仅支持独立 V2 个人演练包。")
+                raise ValueError("仅支持兼容的独立 V2 或 V3 个人演练包。")
             before = counts(old)
             if not before["user_account"] or old.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
                 raise ValueError("源库校验未通过。")

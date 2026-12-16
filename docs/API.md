@@ -300,3 +300,63 @@ RC1 · 登记发布接受可选布尔 advertise，默认 false。详情 video.ad
 在 G21 前缀下新增 POST /{provider}/schedule。操盘手带 CSRF，正文传 confirmed 布尔真、当前 channels 中的 grant 版本、mode（mock、oauth 或 off）、minutes（5 或 15，默认 5）。返回 active。只有与当前连接匹配的模式可开启。重复启动、授权变更、使用启动凭据均拒绝，返回 409。off 只停止任务，保留连接。暂停后可重新开启。
 
 GET 根路径的 channels 各自新增 grant 和 schedule。grant 为连接版本标识，不可用于平台鉴权。schedule 为空表示关闭，否则含 minutes、next_seconds、paused 和最近 result。成功摘要含 total、count、attempts、more、blocked，失败给出 code。后台不签发写入票据。
+
+## V3 A01 · 独立演练
+
+仅 runtime.ai_preview 为真时注册。前缀 `/api/v1/workspace/topics`，全部 POST 需登录与 CSRF。
+
+| 路径 | 合同 |
+| --- | --- |
+| /assistant-demo | 操盘手显式提交 confirmed=true，在演练 IP 1 下创建一套合成样例，重复返回相同选题 id |
+| /{topic_id}/suggestion | 服务端加载选题与对应 IP，复核写权限、状态与来源。返回 title、fields、通用词库版本 word_version、matches、outcome。已有脚本返回 current 且 ticket 为空，否则返回 5 分钟票据 |
+| /{topic_id}/suggestion/accept | 仅接收 ticket 和 confirmed=true。返回 id 与 created。并发重复操作仅首个创建。当前脚本已存在时不更新。提交审核仍走原 transitions |
+
+票据绑定会话、选题、IP、语气、状态、模板和词库版本。过期、篡改、来源或词库变更返回 409，缺确认 422。适配器限流 429，超时或无效响应 502。无权限返回 403 或 404。预览无脚本写入，审计不记录原文或票据。
+
+## V3.0 Alpha 1 · A02 逐处改写
+
+仅独立试用库显式启用 --ai-preview 时提供。以下路径相对 /api/v1/workspace/scripts/{script_id}/rewrite。要求脚本写入权限与 IP 授权，POST 还需 CSRF。
+
+- POST /preview 接受 expected_revision、check_id、index（命中序号，从零开始）及 occurrence（字段内不重叠出现序号，从零开始，默认 0）。返回规则分类、风险、词库版本、范围、解释、示例、总次数、原片段和前后各至多 38 个字符。无脚本写入。
+- POST /apply 在上述参数上增加 confirmed=true 和 replacement（单行 1–160 字）。服务端重算位置，成功返回复检后的脚本详情。修订、状态、词库冲突或字符边界不明确返回 409，无效选择或替换返回 422。
+- GET /history 按时间倒序返回 items，最多 20 条成功采纳和改写摘要，不返回正文或替换文字。
+
+## V3.0 Alpha 1 · A03 获权文稿拆解
+
+POST /api/v1/workspace/benchmark/videos/{video_id}/transcript 只在独立 --ai-preview 试用库注册。需要会话、CSRF、可写目标 IP 与存在的视频。JSON 仅接受 target_ip_id、authorized（布尔真）与 text（1–12000 字符，每句至多 800 字符）。空白、疑似手机号和未确认授权返回 422。返回 version、count、cards 与 fields。每项卡片包含 key、label、tag、number（从 1 开始的句序）和 quote（原文子串）。无匹配时后三项为 null。人工核对后沿用原 analyses、topics 接口保存。
+
+## V3 选题池离线复盘与推荐
+
+仅独立试用库启用 --ai-preview 时注册，POST 需要会话、CSRF 与可写 IP。路径前缀为 /api/v1/workspace/topics/discovery/{ip_id}。两次请求均传 end=YYYY-MM-DD（北京时间，2000 年至今天）。
+
+- POST 前缀路径返回 report（起止日期、最少样本、倍数、逐片判定、缺口、结构频次）、has_sources 和 ideas（标题、说明、原因、拆解 ID、对标视频 ID、建议 key）。没有数据时返回空列表。
+- POST 前缀路径加 /accept，仅接受 key 和 confirmed=true。重算当前候选，检查会话、人设、IP、截止日和建议内容。成功只返回新待写选题的 id。重复、失效或来源不再匹配返回 409，字段非法或未确认返回 422，撤权按现有 IP 规则返回 403 或 404。
+
+## V3 A06–A08 · 模拟脚本建议
+
+前缀为 `/api/v1/workspace`。仅独立试用库启用 --ai-preview 时开放。写入需要 CSRF，所有模型操作都要校验会话与目标 IP 写权限。
+
+| 方法和路径 | 合同 |
+| --- | --- |
+| GET /topics | 启用助手时附 model_ips，只列当前账号已启用模拟且可写的 IP |
+| GET /topics/model/{ip_id} | user_id 缺省取本人。操盘手可选该 IP 的启用写账号，编导仅本人。返回 users、user_id、day、reserve_fen、policy、usage 和跨日期最近 20 条 recent，含当前选题标题、调用状态、拒绝原因或错误码、模拟用量及关联脚本状态和修订号 |
+| PUT /topics/model/{ip_id}/{user_id} | 仅操盘手。enabled 布尔值，daily_calls 为 0–1000 整数，budget_fen 为 0–100000 整数，revision 首次为 0，更新必须与现值匹配。成功返回递增版本，冲突 409 |
+| POST /topics/{topic_id}/suggestion | mode 默认 offline。simulation 需额外授权和预留额度。返回原建议结构及 adapter、cost_fen 和 usage（离线时为空）。429 表示次数、预算或限流，502 表示响应失败，504 表示模拟超时。前端保留手动离线入口 |
+| POST /topics/{topic_id}/suggestion/reject | 仅模拟建议，提交原 ticket、confirmed=true 及 reason（facts、style 或 risk）。成功返回 rejected，不建稿，不再允许采纳该票据 |
+| POST /topics/{topic_id}/suggestion/accept | 沿用 ticket 与 confirmed=true，模型建议额外检查策略、归属及记录状态。已有脚本只返回原 ID，禁止覆盖、重复建稿或自动审批 |
+
+采纳后可从原脚本改写历史接口核对 adapter。未采纳预览仅保存摘要，无法通过历史接口重新获取票据或内容。
+
+## A09–A13 与 G27
+
+以下接口位于 /api/v1/workspace，仅隔离试用开放，写请求需 CSRF。路径前缀为 /topics/model/{ip_id}/studio。
+
+| 方法与后缀 | 授权与结果 |
+| --- | --- |
+| GET 根路径 | 需目标 IP 写权限。返回 active、history、plan 和 prompt，初始 revision 为 0 |
+| POST /evaluate | 需目标 IP 写权限。试算四种场景，返回 prompt 和 results，每项包含 scene、sample 和 quality，不存草稿 |
+| PUT /publish | 操盘手提交设置和当前 revision，返回新 revision，过期返回 409 |
+
+设置字段为 model（local、gpt-4.1-mini、gpt-4.1）、timeout（1–8 秒）、opening（跟随人设、问题切入、先看结果）、focus（跟随人设、验收细节、空间动线、预算核对）、ending（现场核对、收藏清单、留言互动）。拒绝未知字段。选题建议返回 template、model、prompt、quality。quality 包含通过数 passed 和带 label、passed、detail 的 items。原模拟授权与人工确认继续生效。
+
+平台连接的渠道新增 saved，在当前登录没有活动任务但存在旧计划时返回上次模式、间隔及摘要。schedule 返回 next_seconds，暂停时为空。停止操作同时移除已保存计划。重新授权会清除旧计划。

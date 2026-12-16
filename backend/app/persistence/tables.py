@@ -237,3 +237,31 @@ lead_rotation = Table(
     Column("followups", Integer, nullable=False),
     Column("created_at", DateTime, server_default=func.now(), nullable=False),
 )
+
+model_policy = scoped_table(
+    "model_policy", parent("user_id", "user_account"), parent("ip_id", "ip_account"),
+    Column("enabled", Boolean, nullable=False), Column("daily_calls", Integer, nullable=False),
+    Column("budget_fen", Integer, nullable=False), Column("revision", Integer, nullable=False),
+    UniqueConstraint("user_id", "ip_id"),
+)
+model_call = scoped_table(
+    "model_call", parent("policy_id", "model_policy"), parent("topic_id", "topic"),
+    parent("script_id", "script", nullable=True), Column("day", Date, nullable=False),
+    field("adapter", 32), field("state", 24), Column("cost_fen", Integer, nullable=False),
+    Column("input_tokens", Integer), Column("output_tokens", Integer),
+    field("reason", 32, nullable=True), Index("ix_model_policy_day", "policy_id", "day"),
+)
+
+studio = scoped_table(
+    "studio_revision", parent("ip_id", "ip_account"), parent("actor_id", "user_account"),
+    Column("revision", Integer, nullable=False), Column("settings", JSON, nullable=False),
+    UniqueConstraint("ip_id", "revision"),
+)
+preflight = scoped_table(
+    "preflight_task", parent("user_id", "user_account"), field("session_id", 36),
+    field("provider", 16), field("mode", 16), Column("minutes", Integer, nullable=False),
+    Column("due_at", DateTime, nullable=False), Column("expires_at", DateTime, nullable=False),
+    Column("paused", Boolean, nullable=False), Column("result", JSON),
+    field("lease", 36, nullable=True), Column("lease_until", DateTime),
+    UniqueConstraint("user_id", "provider"),
+)

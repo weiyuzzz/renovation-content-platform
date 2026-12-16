@@ -82,8 +82,12 @@ def save_analysis(video_id: UUID, body: AnalysisInput, request: Request):
 @router.get("/topics")
 def topics(request: Request, status: TopicStatus | None = None, ip_id: UUID | None = None):
     with content_session(request) as (connection, actor):
-        return {"items": benchmark.list_topics(connection, actor, status, str(ip_id) if ip_id else None),
-                "ips": scripting.scoped_ips(connection, actor)}
+        result = {"items": benchmark.list_topics(connection, actor, status, str(ip_id) if ip_id else None),
+                  "ips": scripting.scoped_ips(connection, actor)}
+        if hasattr(request.app.state, "suggestion_box"):
+            from app.services.model_usage import enabled_ips
+            result["model_ips"] = enabled_ips(connection, actor)
+        return result
 
 
 @router.post("/benchmark/analyses/{analysis_id}/topics", status_code=201)

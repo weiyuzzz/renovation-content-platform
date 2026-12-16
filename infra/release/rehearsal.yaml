@@ -1,0 +1,36 @@
+# CI-only overlay, used exclusively by scripts/check-release.sh.
+services:
+  api:
+    volumes:
+      - ${REHEARSAL_TLS:?}/public.crt:/tmp/ca.crt:ro
+  monitor:
+    volumes:
+      - ${REHEARSAL_TLS:?}/public.crt:/tmp/ca.crt:ro
+  database:
+    image: mysql:8.4
+    environment:
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+      MYSQL_DATABASE: content_staging
+      MYSQL_USER: release_app
+      MYSQL_PASSWORD: ${QA_DATABASE_PASSWORD:?}
+    tmpfs: [/var/lib/mysql]
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql --protocol=TCP -h127.0.0.1 -u release_app content_staging -e 'SELECT 1'"]
+      interval: 3s
+      timeout: 5s
+      retries: 35
+  store:
+    build: ../minio
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        mkdir -p /home/minio/.minio/certs
+        cp /tmp/public.crt /tmp/private.key /home/minio/.minio/certs/
+        exec minio server /data
+    environment:
+      MINIO_ROOT_USER: release_store
+      MINIO_ROOT_PASSWORD: ${QA_STORAGE_PASSWORD:?}
+    volumes:
+      - ${REHEARSAL_TLS:?}/public.crt:/tmp/public.crt:ro
+      - ${REHEARSAL_TLS:?}/private.key:/tmp/private.key:ro

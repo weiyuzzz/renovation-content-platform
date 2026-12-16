@@ -656,3 +656,32 @@ textarea { resize: vertical; }
   .access-row > :nth-child(2) { grid-column: 1; grid-row: 2; }
   .access-row > .button { grid-column: 2; grid-row: 1 / 3; }
 }
+
+/* Shared navigation and topic review */
+.sidebar-nav { padding: 16px 14px 28px; }
+.nav-search { width: 100%; border: 1px solid #96abc0; border-radius: var(--radius); padding: 9px 12px; background: var(--paper); }
+.nav-label { margin: 20px 12px 6px; color: var(--muted); font-size: 13px; font-weight: 600; }
+.nav-entry.nav-current { box-shadow: inset 3px 0 var(--accent); color: var(--brand-ink); }
+.nav-shade { display: none; }
+.workspace-main :where(button, input, a, textarea, select, summary, article) { scroll-margin-block-start: 82px; }
+.topic-counts { display: flex; gap: 8px 20px; align-items: center; flex-wrap: wrap; background: var(--nav-surface); padding: 12px 16px; font-variant-numeric: tabular-nums; font-size: 14px; }
+.operations-topic:focus { outline: 2px solid var(--accent); outline-offset: -2px; background: #f5f9fc; }
+.operations-topic .suggestion .operations-actions { justify-content: flex-start; }
+@media(max-width: 900px) {
+  .nav-shade { display: block; position: fixed; z-index: 4; inset: 65px 0 0; padding: 0; border: 0; background: rgb(20 40 65 / 28%); }
+  .sidebar.menu-open { overscroll-behavior: contain; box-shadow: 6px 8px 20px rgb(20 40 65 / 12%); }
+  .sidebar.menu-open .sidebar-brand { display: none; }
+  .nav-search, .nav-entry, .workspace-main summary { min-height: 44px; }
+  .nav-entry { font-size: 16px; }
+}
+@media(max-width: 600px) {
+  .workspace-main :where(input:not([type=checkbox],[type=radio]), textarea, select), .nav-search { font-size: 16px; min-height: 44px; max-width: 100%; }
+  .operations-actions > .button { flex: 1 1 auto; white-space: normal; }
+  .operations-heading > .button { min-height: 44px; }
+  .topic-counts { gap: 6px 14px; }
+  .topbar-account { min-width: 0; }
+  .user-block { min-width: 0; }
+  .user-block strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .logout, .mobile-nav-toggle { flex: none; }
+  .workspace-main { padding-bottom: calc(32px + env(safe-area-inset-bottom)); }
+}

@@ -1,5 +1,10 @@
 <script setup lang="ts">
-import { isMock } from '../api/workspace'
+import CreativeStudio from './CreativeStudio.vue'
+import ModelUsage from './ModelUsage.vue'
+import TopicDiscovery from './TopicDiscovery.vue'
+import TranscriptPreview from './TranscriptPreview.vue'
+import TopicSuggestion from './TopicSuggestion.vue'
+import { aiPreviewEnabled, isMock } from '../api/workspace'
 import { computed, onMounted, ref } from 'vue'
 import { ApiError, errorMessage, request, write, type Session } from '../api/workspace'
 import { sourceNames, chinaTime, type IpOption, type DataSource } from '../api/operations'
@@ -30,6 +35,13 @@ const canImport = computed(() => !!props.session.user.roles.operator)
 const topicStatuses: Record<Status, string> = { pending: '待写', scheduled: '已排期', discarded: '已废弃' }
 const catalog = ref<Catalog>()
 const topics = ref<Topic[]>([])
+const topicSearch = ref('')
+const visibleTopics = computed(() => {
+  const term = topicSearch.value.trim().toLocaleLowerCase()
+  return topics.value.filter(row => [row.title, row.description, row.ip_name].some(v => v?.toLocaleLowerCase().includes(term)))
+})
+const modelIps = ref<string[]>([])
+const panel = ref<InstanceType<typeof ModelUsage>>()
 const ips = ref<IpOption[]>([])
 const writableIps = computed(() => ips.value.filter(ip => ip.can_write))
 const canEdit = (id: string) => writableIps.value.some(ip => ip.id === id)
@@ -85,13 +97,15 @@ async function loadTopics() {
   const params = new URLSearchParams()
   if (topicStatus.value) params.set('status', topicStatus.value)
   if (topicIp.value) params.set('ip_id', topicIp.value)
-  const response = await request<{ items: Topic[]; ips: IpOption[] }>('/topics?' + params)
+  const response = await request<{ items: Topic[]; ips: IpOption[]; model_ips?: string[] }>('/topics?' + params)
+  modelIps.value = response.model_ips || []
   topics.value = response.items
   ips.value = response.ips
   initialized.value = true
 }
 
 async function selectVideo(video: Video) {
+  assisted.value = false
   selected.value = video
   analysisReady.value = false
   analyses.value = []
@@ -107,6 +121,15 @@ async function readAnalyses() {
   analysisReady.value = true
 }
 
+const assisted = ref(false)
+function fillAnalysis(fields: Pick<Analysis, 'hook_type' | 'tempo' | 'structure' | 'conversion_action' | 'conclusion'>) {
+  const form = analysisForm.value
+  for (const key of ['hook_type', 'tempo', 'structure', 'conversion_action', 'conclusion'] as const) {
+    if (!form[key].trim()) form[key] = key === 'structure' ? fields.structure.join('\n') : fields[key]
+  }
+  assisted.value = true
+}
+
 function saveAnalysis() {
   if (!selected.value) return
   const id = selected.value.id
@@ -114,6 +137,10 @@ function saveAnalysis() {
     const form = analysisForm.value
     const structure = form.structure.split('\n').map(step => step.trim()).filter(Boolean)
     await request(`/benchmark/videos/${id}/analyses`, write('POST', { ...form, structure }, props.session.csrf_token))
+    if (assisted.value) {
+      assisted.value = false
+      analysisForm.value = { target_ip_id: '', hook_type: '', structure: '', tempo: '', conversion_action: '', conclusion: '' }
+    }
     await readAnalyses()
     notice.value = '拆解已保存，可以转为选题。'
     analysisHeading.value?.focus()
@@ -144,6 +171,27 @@ function updateStatus(event: Event, topic: Topic) {
     topic.status = status
     await loadTopics()
     notice.value = '选题状态已更新。'
+  })
+}
+
+function showAdopted(id: string) {
+  void run(async () => {
+    topicSearch.value = topicStatus.value = topicIp.value = ''
+    await loadTopics()
+    notice.value = '已加入待写选题，可生成脚本建议。'
+    history.replaceState(null, '', '/topics#topic-' + id)
+    requestAnimationFrame(() => document.getElementById('topic-' + id)?.focus())
+  })
+}
+
+function demoTopic() {
+  if (!window.confirm('在演练 IP 1 下创建模拟对标、拆解与防水选题？重复操作只打开原样例。')) return
+  void run(async () => {
+    const row = await request<{id:string}>('/topics/assistant-demo',
+      write('POST', {confirmed:true}, props.session.csrf_token))
+    topicSearch.value = topicStatus.value = topicIp.value = ''
+    await loadTopics()
+    requestAnimationFrame(() => document.getElementById('topic-' + row.id)?.focus())
   })
 }
 
@@ -178,7 +226,8 @@ onMounted(() => run(async () => {
       const response = await request<{ item: Video }>('/benchmark/videos/' + encodeURIComponent(location.hash.slice(7)))
       selected.value = response.item
       await readAnalyses()
-      requestAnimationFrame(() => analysisHeading.value?.focus())
+      const source = new URLSearchParams(location.search).get('analysis')
+      requestAnimationFrame(() => (document.getElementById('analysis-' + source) || analysisHeading.value)?.focus())
     }
   }
 }))
@@ -237,7 +286,7 @@ onMounted(() => run(async () => {
         <p><a :href="selected.url" target="_blank" rel="noopener noreferrer">打开原视频（新标签页）</a></p>
         <button v-if="!analysisReady && error" class="button secondary" type="button" @click="run(readAnalyses)">重新加载拆解</button>
         <p v-if="analysisReady && !analyses.length">这个视频还没有可查看的拆解。</p>
-        <article v-for="record in analyses" :key="record.id" class="operations-row">
+        <article v-for="record in analyses" :key="record.id" :id="'analysis-' + record.id" tabindex="-1" class="operations-row">
           <div class="operations-heading">
             <h3>{{ record.hook_type }} · {{ ips.find(ip => ip.id === record.target_ip_id)?.canonical_name }}</h3>
             <button v-if="canEdit(record.target_ip_id)" type="button" class="button secondary" :disabled="busy" @click="startTopic(record)">转为选题</button>
@@ -256,10 +305,16 @@ onMounted(() => run(async () => {
         <form v-if="analysisReady && writableIps.length" class="operations-form operations-detail" @submit.prevent="saveAnalysis">
           <h3>新增拆解</h3>
           <div class="operations-filters">
-            <label>目标 IP<select v-model="analysisForm.target_ip_id" required>
+            <label>目标 IP<select v-model="analysisForm.target_ip_id" :disabled="assisted || busy" required>
               <option value="" disabled>选择 IP</option>
               <option v-for="ip in writableIps" :key="ip.id" :value="ip.id">{{ ip.canonical_name }}</option>
             </select></label>
+          </div>
+          <TranscriptPreview v-if="aiPreviewEnabled && analysisForm.target_ip_id && !assisted"
+            :key="selected.id + analysisForm.target_ip_id" :video="selected.id" :ip="analysisForm.target_ip_id"
+            :csrf="session.csrf_token" :disabled="busy" @fill="fillAnalysis" @session-expired="emit('sessionExpired')" />
+          <p v-if="assisted" role="status">已保留手写内容，请核对下方拆解。尚未保存，目标 IP 已锁定。</p>
+          <div class="operations-filters">
             <label>开头钩子<input v-model="analysisForm.hook_type" required maxlength="80"></label>
             <label>叙事节奏<input v-model="analysisForm.tempo" required maxlength="1000"></label>
             <label>转化动作<input v-model="analysisForm.conversion_action" required maxlength="1000"></label>
@@ -298,15 +353,31 @@ onMounted(() => run(async () => {
           <option value="">全部可见 IP</option>
           <option v-for="ip in ips" :key="ip.id" :value="ip.id">{{ ip.canonical_name }}</option>
         </select></label>
+        <label>查找当前列表<input type="search" placeholder="标题、说明或 IP" v-model="topicSearch"></label>
         <label>选题状态<select v-model="topicStatus">
           <option value="">全部状态</option>
           <option v-for="(text, status) in topicStatuses" :key="status" :value="status">{{ text }}</option>
         </select></label>
         <button class="button primary" :disabled="busy">筛选选题</button>
       </form>
+      <div v-if="aiPreviewEnabled" class="operations-heading">
+        <p>V3 · 脚本助手使用离线模板，采纳后可在脚本工坊编辑。</p>
+        <button v-if="canImport" class="button secondary" :disabled="busy" @click="demoTopic">体验防水样例</button>
+      </div>
+      <CreativeStudio v-if="aiPreviewEnabled && writableIps.length" :ips="writableIps" :session="session"
+        @session-expired="emit('sessionExpired')" />
+      <ModelUsage v-if="aiPreviewEnabled && writableIps.length" ref="panel" :ips="writableIps" :session="session"
+        @updated="run(loadTopics)" @session-expired="emit('sessionExpired')" />
+      <TopicDiscovery v-if="aiPreviewEnabled && writableIps.length" :ips="writableIps" :initial-ip="topicIp" @adopted="showAdopted"
+        :csrf="session.csrf_token" @session-expired="emit('sessionExpired')" />
       <section v-if="initialized" aria-label="选题列表" class="operations-results">
-        <p v-if="!topics.length">没有符合条件的选题。</p>
-        <article v-for="topic in topics" :id="'topic-' + topic.id" :key="topic.id" class="operations-row operations-topic" tabindex="-1">
+        <div class="topic-counts" role="status">
+          <strong>当前 {{ visibleTopics.length }} 条</strong>
+          <span v-for="(text, status) in topicStatuses" :key="status">{{ text }} {{ visibleTopics.filter(t => t.status === status).length }}</span>
+          <button v-if="topicSearch" class="button subtle" @click="topicSearch = ''">清除查找</button>
+        </div>
+        <p v-if="!visibleTopics.length">没有符合条件的选题。请调整筛选，或从对标库的拆解转为选题。</p>
+        <article v-for="topic in visibleTopics" :id="'topic-' + topic.id" :key="topic.id" class="operations-row operations-topic" tabindex="-1">
           <div>
             <h2>{{ topic.title }}</h2><p>{{ topic.ip_name }} · {{ topicStatuses[topic.status] }}</p>
             <p v-if="topic.description">{{ topic.description }}</p>
@@ -321,6 +392,10 @@ onMounted(() => run(async () => {
               class="button primary" :disabled="busy" @click="openDraft(topic)">创建脚本草稿</button>
             <a v-for="script in topic.scripts" :key="script.id" :href="'/scripts/' + script.id">{{ script.title }}</a>
           </div>
+          <TopicSuggestion v-if="aiPreviewEnabled && canEdit(topic.target_ip_id) && topic.status !== 'discarded'"
+            :model-enabled="modelIps.includes(topic.target_ip_id)" @usage="panel?.refreshUsage()"
+            :topic-id="topic.id" :csrf="session.csrf_token" :disabled="busy" :linked="!!topic.scripts.length"
+            @session-expired="emit('sessionExpired')" />
         </article>
       </section>
     </template>

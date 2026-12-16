@@ -13,7 +13,7 @@ from app.core.seed_policy import mock_data_allowed
 from app.services.common import DomainError
 
 
-def create_app(settings: Settings | None = None, *, preview_database: URL | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, ai_preview: bool = False, preview_database: URL | None = None) -> FastAPI:
     config = settings if settings is not None else Settings()
 
     if preview_database is not None and not mock_data_allowed(config):
@@ -32,6 +32,8 @@ def create_app(settings: Settings | None = None, *, preview_database: URL | None
         worker = None
         if hasattr(app.state, "trial_sessions"):
             from app.services.trial_worker import Worker
+            from app.services.schedules import restore
+            restore(engine, app.state.trial_sessions)
             worker = Worker(app.state)
             worker.start()
         try:
@@ -42,7 +44,7 @@ def create_app(settings: Settings | None = None, *, preview_database: URL | None
             if engine is not None:
                 engine.dispose()
 
-    api = FastAPI(title="家装多IP内容投放管理平台", version="2.0.0-beta.2", lifespan=lifespan)
+    api = FastAPI(title="家装多IP内容投放管理平台", version="3.0.0-alpha.1", lifespan=lifespan)
     @api.middleware("http")
     async def private_workspace(request: Request, call_next):
         response = await call_next(request)
@@ -69,13 +71,17 @@ def create_app(settings: Settings | None = None, *, preview_database: URL | None
     if connections_enabled:
         from app.api import connections
         connections.install(api, access.PATH)
+    ai_enabled = connections_enabled and ai_preview
+    if ai_enabled:
+        from app.api import assistant
+        assistant.install(api, access.PATH)
     api.state.is_mock = is_mock
     api.state.mode = "mock" if is_mock else "account"
 
     @api.get("/api/v1/runtime")
     def runtime():
         return JSONResponse({"mode": api.state.mode, "environment": config.environment, "growth": api.state.growth,
-                             "connections": connections_enabled},
+                             "connections": connections_enabled, "ai_preview": ai_enabled},
                             headers={"Cache-Control": "no-store"})
 
     @api.exception_handler(DomainError)
