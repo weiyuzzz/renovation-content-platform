@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import QualityReview from './QualityReview.vue'
 import { computed, nextTick, ref } from 'vue'
 import { channels, fields, risks, type ScriptContent } from '../api/content'
 import { ApiError, errorMessage, request, write } from '../api/workspace'
@@ -6,6 +7,8 @@ import { ApiError, errorMessage, request, write } from '../api/workspace'
 const props = defineProps<{ modelEnabled: boolean; topicId: string; csrf: string; disabled: boolean; linked: boolean }>()
 const emit = defineEmits<{ sessionExpired: []; usage: [] }>()
 type Preview = {
+  template: number; prompt: string; model: string
+  quality: { passed: number; items: { label: string; detail: string; passed: boolean }[] }
   adapter: string; cost_fen: number; usage: null | { prompt_tokens: number; completion_tokens: number }
   title: string; fields: ScriptContent; ticket: string | null; word_version: number
   current: { title: string; fields: ScriptContent; id: string } | null
@@ -96,6 +99,8 @@ async function run(action: 'offline' | 'simulation' | 'accept' | 'reject') {
       </div>
       <p v-if="preview.usage">本机模拟 · {{ preview.adapter }} · 输入 {{ preview.usage.prompt_tokens }} / 输出 {{ preview.usage.completion_tokens }} token · 模拟计费 {{ preview.cost_fen }} 分。请核实内容与拍摄授权。</p>
       <p v-else>离线模板 · 仅供参考。请核实现场情况和拍摄授权。</p>
+      <p>模板第 {{ preview.template }} 版 · {{ preview.prompt }}<span v-if="preview.usage">（模拟方案 {{ preview.model }}）</span></p>
+      <QualityReview :report="preview.quality" />
       <p v-if="preview.current">已有内容不会被覆盖。<a :href="'/scripts/' + preview.current.id">打开已有脚本</a></p>
       <div class="check" :class="{ warn: preview.matches.length }">
         通用词库第 {{ preview.word_version }} 版 · {{ preview.matches.length ? '请核对以下用词' : '未命中当前规则' }}

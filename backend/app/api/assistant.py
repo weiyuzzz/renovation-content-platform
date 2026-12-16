@@ -14,8 +14,9 @@ from app.api.access import COOKIE, content_session, fingerprint, transaction
 from app.contracts.script import ScriptContent
 from app.external.draft_suggestions import Brief, Generator, OfflineGenerator, RateLimited
 from app.external.model import ADAPTER, ChatAdapter, Simulation
+from app.external.openai_chat import ContractFixture
 from app.persistence import tables as db
-from app.services import benchmark, model_usage, scripting
+from app.services import benchmark, model_usage, scripting, studio
 from app.services.common import DomainError, add, audit, payload_hash
 from app.services.publication import lock_record
 
@@ -52,7 +53,8 @@ def source(conn, actor, topic_id):
         raise DomainError(409, "DISCARDED", "已废弃选题不能生成或采纳建议。")
     ip = lock_record(conn, actor, db.ip, ip_id)
     snapshot = {k: topic[k] for k in ("id", "target_ip_id", "title", "description", "status", "analysis_id")}
-    snapshot["voice"] = ip["voice"]
+    snapshot.update({k: ip[k] for k in ("voice", "positioning", "audience", "must_topics", "avoid_topics")})
+    snapshot["studio"] = studio.current(conn, actor, ip_id)
     return snapshot
 
 
@@ -87,14 +89,23 @@ def suggest(request: Request, topic_id: UUID, mode: Literal["offline", "simulati
     text = topic["title"] + (topic["description"] or "")
     brief = Brief(scene=next((k for k in ("防水", "瓷砖", "收纳") if k in text), "工地"),
                   tone="口语" if "口语" in topic["voice"] else "讲解")
+    template = topic["studio"]
+    settings = template["settings"]
+    plan = studio.direction(topic, settings)
     usage = None
     try:
         if ref:
-            raw, usage = request.app.state.model.generate(brief)
+            adapter = request.app.state.model
+            if settings["model"] != "local":
+                adapter = ChatAdapter(ContractFixture(), settings["timeout"])
+            elif template["revision"]:
+                adapter = ChatAdapter(adapter.transport, settings["timeout"])
+            raw, usage = adapter.generate(brief, model=ADAPTER if settings["model"] == "local" else settings["model"],
+                                          prompt=studio.prompt(plan))
         else:
             generator: Generator = request.app.state.generator
             raw = generator.generate(brief)
-        content = validate(raw)
+        content = studio.personalize(validate(raw), plan)
     except Exception as error:
         if isinstance(error, RateLimited):
             failure = DomainError(429, "SUGGESTION_LIMIT", "请求过于频繁，请稍后重试。")
@@ -139,10 +150,16 @@ def preview(request, conn, actor, topic, digest, content, ref, usage):
             raise DomainError(502, "OVERSIZE", "建议过长，请重新生成。")
     cost = model_usage.settle(conn, actor, topic, ref, "comparison" if current else "preview", usage) if ref else 0
     adapter = ADAPTER if ref else VERSION
+    template = topic["studio"]
+    model = template["settings"]["model"] if ref else "offline"
+    quality = studio.quality(content, topic, "review" if matches else outcome)
     audit(conn, actor, "assistant.preview", "topic", topic["id"], ip_id=topic["target_ip_id"],
-          after=dict(adapter=adapter, outcome=outcome, word_version=words["version_no"]))
+          after=dict(adapter=adapter, outcome=outcome, word_version=words["version_no"],
+                     template=template["revision"], model=model, checks_passed=quality["passed"]))
     return dict(title=topic["title"], fields=fields, ticket=ticket, matches=matches, outcome=outcome,
                 adapter=adapter, cost_fen=cost, usage=usage, word_version=words["version_no"],
+                quality=quality, template=template["revision"], model=model,
+                prompt=studio.prompt(studio.direction(topic, template["settings"])),
                 current=dict(id=current["id"], title=current["title"], fields=current["draft_content"]) if current else None)
 
 
@@ -193,7 +210,8 @@ def accept(request: Request, topic_id: UUID, body: Accept):
             model_usage.review(conn, actor, topic, ref, script_id=result["id"])
         check = scripting.scan(conn, actor, scripting.script_record(conn, actor, result["id"]), "general")
         audit(conn, actor, "assistant.accept", "script", result["id"], ip_id=topic["target_ip_id"],
-              after=dict(adapter=ADAPTER if ref else VERSION, topic_id=topic["id"], revision=1, word_version=check["word_version"],
+              after=dict(adapter=ADAPTER if ref else VERSION, topic_id=topic["id"], revision=1,
+                         template=topic["studio"]["revision"], word_version=check["word_version"],
                          remaining=len(check["matches"]), outcome=check["outcome"]))
         return dict(id=result["id"], created=True)
 

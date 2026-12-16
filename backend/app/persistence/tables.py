@@ -251,3 +251,17 @@ model_call = scoped_table(
     Column("input_tokens", Integer), Column("output_tokens", Integer),
     field("reason", 32, nullable=True), Index("ix_model_policy_day", "policy_id", "day"),
 )
+
+studio = scoped_table(
+    "studio_revision", parent("ip_id", "ip_account"), parent("actor_id", "user_account"),
+    Column("revision", Integer, nullable=False), Column("settings", JSON, nullable=False),
+    UniqueConstraint("ip_id", "revision"),
+)
+preflight = scoped_table(
+    "preflight_task", parent("user_id", "user_account"), field("session_id", 36),
+    field("provider", 16), field("mode", 16), Column("minutes", Integer, nullable=False),
+    Column("due_at", DateTime, nullable=False), Column("expires_at", DateTime, nullable=False),
+    Column("paused", Boolean, nullable=False), Column("result", JSON),
+    field("lease", 36, nullable=True), Column("lease_until", DateTime),
+    UniqueConstraint("user_id", "provider"),
+)

@@ -14,7 +14,7 @@ from app.services.leads import Vault
 from seeds.rehearsal import prepare
 
 DATABASE = "accounts_test.sqlite"
-SUPPORTED = {"20261216_lead_rotation", "20261217_growth_beta", "20261218_model_usage"}
+SUPPORTED = {"20261216_lead_rotation", "20261217_growth_beta", "20261218_model_usage", "20261219_studio"}
 
 
 def counts(conn):
@@ -24,7 +24,9 @@ def counts(conn):
     version = conn.execute("SELECT version_num FROM alembic_version").fetchone()[0]
     for name in ("model_policy", "model_call"):
         result[name] = (conn.execute(f"SELECT count(*) FROM {name}").fetchone()[0]
-                        if version == "20261218_model_usage" else 0)
+                        if version in ("20261218_model_usage", "20261219_studio") else 0)
+    for name in ("studio_revision", "preflight_task"):
+        result[name] = conn.execute(f"SELECT count(*) FROM {name}").fetchone()[0] if version == "20261219_studio" else 0
     return result
 
 

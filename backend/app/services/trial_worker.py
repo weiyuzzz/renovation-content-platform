@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from app.api.access import now
 from app.persistence import tables as db
-from app.services import connection_trial, trial_sessions
+from app.services import connection_trial, schedules, trial_sessions
 from app.services.common import DomainError, add
 from app.services.identity import load_identity
 
@@ -39,7 +39,12 @@ class Worker(Thread):
             for key, job in self.sessions.due():
                 if self.stopping.is_set():
                     return
-                self.execute(key, job)
+                try:
+                    if schedules.claim(self.state.engine, job):
+                        self.execute(key, job)
+                except Exception:
+                    # Database unavailable. Back off, then reclaim after the lease expires.
+                    job.due = monotonic() + 10
 
     def check(self, key, job):
         with self.sessions.channel(key) as row:
@@ -54,6 +59,7 @@ class Worker(Thread):
         def validate():
             with self.state.engine.connect() as conn:
                 operator(conn, session)
+                schedules.validate(conn, job)
                 self.check(key, job)
 
         try:
@@ -73,6 +79,8 @@ class Worker(Thread):
             self.pause(key, job, "CHECK_FAILED")
 
     def pause(self, key, job, code):
+        with self.state.engine.begin() as conn:
+            schedules.finish(conn, job, dict(code=code), True)
         with self.sessions.channel(key) as row:
             if row.schedule is job:
                 job.paused, job.result = True, dict(code=code)
@@ -82,11 +90,13 @@ class Worker(Thread):
         with self.state.engine.begin() as conn:
             conn.exec_driver_sql("BEGIN IMMEDIATE")
             actor = operator(conn, session)
+            schedules.validate(conn, job)
             self.check(key, job)
             if data:
                 namespace, rows, more = data
                 report = connection_trial.inspect_rows(conn, actor, provider, namespace, rows)
                 meta.update(count=report["ready"], total=len(rows), blocked=report["blocked"], more=more)
+            schedules.finish(conn, job, meta, "code" in meta or meta.get("blocked", False))
             add(conn, db.audit, actor, actor_id=actor.id, action=f"trial.{provider}.scheduled",
                 object_type="trial", object_id=str(uuid4()), request_id=str(uuid4()),
                 outcome="failed" if "code" in meta else "success", after_json=meta)

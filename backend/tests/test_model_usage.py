@@ -125,6 +125,10 @@ def test_author_scope_and_owner(model):
     assert grant(c, h, target).is_success
     auth = login(c, password, "modelauthor")
     assert c.get(panel).json()["users"] == [writer]
+    assert c.get(panel + "/studio").is_success
+    assert c.get(panel.replace(ip, other) + "/studio").status_code == 404
+    assert c.put(panel + "/studio/publish", headers=auth, json=dict(revision=0)).status_code == 403
+    assert c.post(panel.replace(ip, other) + "/studio/evaluate", headers=auth, json={}).status_code == 404
     assert c.get(panel + "?user_id=" + url.split("/")[-1]).status_code == 404
     assert c.get(panel.replace(ip, other)).status_code == 404
     assert grant(c, auth, target, revision=1).status_code == 403

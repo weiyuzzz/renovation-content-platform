@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CreativeStudio from './CreativeStudio.vue'
 import ModelUsage from './ModelUsage.vue'
 import TopicDiscovery from './TopicDiscovery.vue'
 import TranscriptPreview from './TranscriptPreview.vue'
@@ -34,6 +35,11 @@ const canImport = computed(() => !!props.session.user.roles.operator)
 const topicStatuses: Record<Status, string> = { pending: '待写', scheduled: '已排期', discarded: '已废弃' }
 const catalog = ref<Catalog>()
 const topics = ref<Topic[]>([])
+const topicSearch = ref('')
+const visibleTopics = computed(() => {
+  const term = topicSearch.value.trim().toLocaleLowerCase()
+  return topics.value.filter(row => [row.title, row.description, row.ip_name].some(v => v?.toLocaleLowerCase().includes(term)))
+})
 const modelIps = ref<string[]>([])
 const panel = ref<InstanceType<typeof ModelUsage>>()
 const ips = ref<IpOption[]>([])
@@ -170,7 +176,7 @@ function updateStatus(event: Event, topic: Topic) {
 
 function showAdopted(id: string) {
   void run(async () => {
-    topicStatus.value = topicIp.value = ''
+    topicSearch.value = topicStatus.value = topicIp.value = ''
     await loadTopics()
     notice.value = '已加入待写选题，可生成脚本建议。'
     history.replaceState(null, '', '/topics#topic-' + id)
@@ -183,7 +189,7 @@ function demoTopic() {
   void run(async () => {
     const row = await request<{id:string}>('/topics/assistant-demo',
       write('POST', {confirmed:true}, props.session.csrf_token))
-    topicStatus.value = topicIp.value = ''
+    topicSearch.value = topicStatus.value = topicIp.value = ''
     await loadTopics()
     requestAnimationFrame(() => document.getElementById('topic-' + row.id)?.focus())
   })
@@ -347,6 +353,7 @@ onMounted(() => run(async () => {
           <option value="">全部可见 IP</option>
           <option v-for="ip in ips" :key="ip.id" :value="ip.id">{{ ip.canonical_name }}</option>
         </select></label>
+        <label>查找当前列表<input type="search" placeholder="标题、说明或 IP" v-model="topicSearch"></label>
         <label>选题状态<select v-model="topicStatus">
           <option value="">全部状态</option>
           <option v-for="(text, status) in topicStatuses" :key="status" :value="status">{{ text }}</option>
@@ -357,13 +364,20 @@ onMounted(() => run(async () => {
         <p>V3 · 脚本助手使用离线模板，采纳后可在脚本工坊编辑。</p>
         <button v-if="canImport" class="button secondary" :disabled="busy" @click="demoTopic">体验防水样例</button>
       </div>
+      <CreativeStudio v-if="aiPreviewEnabled && writableIps.length" :ips="writableIps" :session="session"
+        @session-expired="emit('sessionExpired')" />
       <ModelUsage v-if="aiPreviewEnabled && writableIps.length" ref="panel" :ips="writableIps" :session="session"
         @updated="run(loadTopics)" @session-expired="emit('sessionExpired')" />
       <TopicDiscovery v-if="aiPreviewEnabled && writableIps.length" :ips="writableIps" :initial-ip="topicIp" @adopted="showAdopted"
         :csrf="session.csrf_token" @session-expired="emit('sessionExpired')" />
       <section v-if="initialized" aria-label="选题列表" class="operations-results">
-        <p v-if="!topics.length">没有符合条件的选题。</p>
-        <article v-for="topic in topics" :id="'topic-' + topic.id" :key="topic.id" class="operations-row operations-topic" tabindex="-1">
+        <div class="topic-counts" role="status">
+          <strong>当前 {{ visibleTopics.length }} 条</strong>
+          <span v-for="(text, status) in topicStatuses" :key="status">{{ text }} {{ visibleTopics.filter(t => t.status === status).length }}</span>
+          <button v-if="topicSearch" class="button subtle" @click="topicSearch = ''">清除查找</button>
+        </div>
+        <p v-if="!visibleTopics.length">没有符合条件的选题。请调整筛选，或从对标库的拆解转为选题。</p>
+        <article v-for="topic in visibleTopics" :id="'topic-' + topic.id" :key="topic.id" class="operations-row operations-topic" tabindex="-1">
           <div>
             <h2>{{ topic.title }}</h2><p>{{ topic.ip_name }} · {{ topicStatuses[topic.status] }}</p>
             <p v-if="topic.description">{{ topic.description }}</p>

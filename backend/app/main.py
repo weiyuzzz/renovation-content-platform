@@ -32,6 +32,8 @@ def create_app(settings: Settings | None = None, *, ai_preview: bool = False, pr
         worker = None
         if hasattr(app.state, "trial_sessions"):
             from app.services.trial_worker import Worker
+            from app.services.schedules import restore
+            restore(engine, app.state.trial_sessions)
             worker = Worker(app.state)
             worker.start()
         try:

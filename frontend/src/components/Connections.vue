@@ -12,7 +12,7 @@ type Provider = keyof typeof tabs
 type Log = { created_at: string; action: string; outcome: string; after_json: { count?: number; attempts?: number; mode?: string; simulate?: boolean; code?: string; blocked?: boolean } }
 type Schedule = { minutes: number; next_seconds: number | null; paused: boolean
   result: { count?: number; total?: number; code?: string; blocked?: boolean; more?: boolean } | null }
-type Channel = { grant: string; schedule: Schedule | null; mode: 'mock' | 'oauth' | 'startup' | 'off' | 'expired'; busy: boolean; oauth: boolean; remaining: number }
+type Channel = { saved: { minutes: number; mode: string; result: Schedule['result'] } | null; grant: string; schedule: Schedule | null; mode: 'mock' | 'oauth' | 'startup' | 'off' | 'expired'; busy: boolean; oauth: boolean; remaining: number }
 type State = { channels: Record<'feishu' | 'douyin', Channel>; health: { failures: number; free_mb: number; low_disk: boolean }
   available: { feishu: boolean; douyin: boolean }; logs: Log[]; script_id: string | null }
 type Preview = { attempts: number; ready: number; ticket: string | null; more: boolean; blocked: boolean;
@@ -137,7 +137,7 @@ function authorize(simulate: boolean) {
 }
 function schedule(stop: boolean) {
   const current = channel.value
-  if (!current || !['mock', 'oauth'].includes(current.mode)) return
+  if (!current || (!stop && !['mock', 'oauth'].includes(current.mode))) return
   const mode = stop ? 'off' : current.mode
   if (mode === 'oauth' && !window.confirm('将在后台定时读取已授权的平台数据，关闭页面仍会运行。确认开启？')) return
   clear()
@@ -246,6 +246,11 @@ function apply() {
         <button class="button secondary" :disabled="busy || !channel?.oauth" @click="authorize(false)">前往{{ tab === 'feishu' ? '飞书' : '抖音' }}授权</button>
         <button v-if="configured || channel?.mode === 'mock'" class="button subtle" :disabled="busy" @click="disconnect">断开连接</button>
       </div>
+      <div v-if="channel?.saved" class="panel">
+        <p>已保存{{ channel.saved.mode === 'mock' ? '模拟' : '平台' }}预检 · 每 {{ channel.saved.minutes }} 分钟。需重新授权后确认开启，或移除旧计划。</p>
+        <p v-if="channel.saved.result">上次结果 · {{ channel.saved.result.code || ('已检查 ' + channel.saved.result.total + ' 条') }}</p>
+        <button class="button secondary" :disabled="busy" @click="schedule(true)">移除旧计划</button>
+      </div>
       <template v-if="channel?.mode === 'mock'">
         <p>当前为离线模拟。超时最多重试两次，预检后需单独确认写入。</p>
         <div class="actions">
@@ -262,7 +267,8 @@ function apply() {
         <div class="line"><h3>后台定时预检</h3>
           <strong>{{ !job ? '未开启' : job.paused ? '已暂停' : channel.busy ? '读取中' : '已开启 · 每 ' + job.minutes + ' 分钟' }}</strong>
         </div>
-        <p>{{ channel.mode === 'mock' ? '仅使用离线样本。' : '将访问授权平台的第一页数据。' }}开启后立即检查一次，关闭页面仍会运行。退出登录、授权变更或服务重启后停止。只记录数量，写入前请手动预检。</p>
+        <p>{{ channel.mode === 'mock' ? '仅使用离线样本。' : '将访问授权平台的第一页数据。' }}开启后立即检查一次，关闭页面仍会运行。计划保存在本机。重启后仅恢复登录和授权仍有效的模拟任务。真实连接需重新授权，业务写入仍需确认。</p>
+        <p v-if="job && job.next_seconds != null">距下次预检约 {{ Math.ceil(job.next_seconds / 60) }} 分钟 · 刷新查看最新进度</p>
         <p v-if="job?.result" :class="{warn: job.paused}" role="status">
           <template v-if="job.result.code">读取失败 · {{ job.result.code }}，请检查网络与权限后重新开启。</template>
           <template v-else>上次检查 {{ job.result.total }} 条，{{ job.result.blocked ? '存在冲突，请手动预检核对。' : '可写入 ' + job.result.count + ' 条。' }}{{ job.result.more ? '平台还有更多记录。' : '' }}</template>

@@ -16,7 +16,7 @@ from starlette.concurrency import run_in_threadpool
 from app.api.access import COOKIE, content_session, fingerprint, now
 from app.external import trial_readers
 from app.persistence import tables as db
-from app.services import connection_trial, trial_files, trial_sessions
+from app.services import connection_trial, schedules, trial_files, trial_sessions
 from app.services.common import DomainError, add, audit, find_ref, payload_hash
 
 Provider = Literal["feishu", "douyin"]
@@ -67,6 +67,8 @@ def status(request: Request):
         state = request.app.state
         channels = {p: state.trial_sessions.status(key(request, p), state.trial_credentials, state.trial_origin)
                     for p in ("feishu", "douyin")}
+        for provider, channel in channels.items():
+            channel["saved"] = schedules.saved(conn, actor, provider) if not channel["schedule"] else None
         failures = conn.scalar(select(func.count()).select_from(db.audit).where(
             a.actor_id == actor.id, a.object_type == "trial", a.outcome == "failed",
             a.created_at >= now() - timedelta(days=1)))
@@ -196,6 +198,7 @@ def complete(request: Request, provider: Provider, body: Callback):
         with content_session(request) as (conn, actor):
             actor.require_operator()
             mode = state.trial_sessions.finish(channel, body.state, deadline, config, ttl)
+            schedules.forget(conn, actor, provider)
             audit(conn, actor, action, "trial", str(uuid4()), after=dict(mode=mode))
             return dict(mode=mode)
 
@@ -209,6 +212,7 @@ def disconnect(request: Request, provider: Provider, body: Confirmation):
             raise DomainError(422, "CONFIRM", "请确认断开本次登录的授权。")
         with request.app.state.trial_sessions.channel(key(request, provider)) as row:
             row.reset("off")
+            schedules.forget(conn, actor, provider)
         audit(conn, actor, action, "trial", str(uuid4()), after=dict(mode="off"))
         return dict(mode="off")
 
@@ -264,12 +268,13 @@ def schedule(request: Request, provider: Provider, body: ScheduleInput):
             if row.revision != body.grant:
                 raise trial_sessions.invalid()
             if body.mode == "off":
+                schedules.forget(conn, actor, provider)
                 row.schedule = None
             else:
                 if row.mode != body.mode:
                     raise trial_sessions.invalid()
                 if row.schedule and not row.schedule.paused:
                     raise DomainError(409, "RUNNING", "请先停止当前任务。")
-                row.schedule = trial_sessions.Schedule(body.mode, body.minutes)
+                row.schedule = schedules.save(conn, actor, key(request, provider), row, body.minutes)
             audit(conn, actor, action, "trial", str(uuid4()), after=dict(mode=body.mode, minutes=body.minutes))
             return dict(active=row.schedule is not None)

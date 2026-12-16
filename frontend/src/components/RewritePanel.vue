@@ -10,7 +10,7 @@ type Hint = {
   original: string; before: string; after: string; count: number; reason: string; advice: string
   example: string; category_name: string; risk: Risk; platform_scope: string; word_version: number
 }
-type Entry = { adapter?: string; created_at: string; action: string; field?: string; revision?: number; remaining?: number; outcome: string }
+type Entry = { template?: number; adapter?: string; created_at: string; action: string; field?: string; revision?: number; remaining?: number; outcome: string }
 const base = computed(() => '/scripts/' + props.script.id + '/rewrite/')
 const hint = ref<Hint>()
 const selected = ref(0)
@@ -112,6 +112,7 @@ async function change(index: number, position: number, save = false) {
       <div v-for="(entry,i) in history" :key="i" class="entry">
         <b>{{ entry.field ? '改写 · ' + name(entry.field) : '采纳脚本建议' }}</b>
         <span v-if="entry.adapter"> · {{ entry.adapter === 'sim-chat-v1' ? '本机模拟模型' : '离线模板' }}</span>
+        <span v-if="entry.template != null"> · 模板第 {{ entry.template }} 版</span>
         <p>{{ chinaTime(entry.created_at + 'Z') }}<template v-if="entry.revision"> · 修订 {{ entry.revision }}</template></p>
         <p v-if="entry.remaining != null">复检命中 {{ entry.remaining }} 项</p>
       </div>

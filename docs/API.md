@@ -346,3 +346,17 @@ POST /api/v1/workspace/benchmark/videos/{video_id}/transcript 只在独立 --ai-
 | POST /topics/{topic_id}/suggestion/accept | 沿用 ticket 与 confirmed=true，模型建议额外检查策略、归属及记录状态。已有脚本只返回原 ID，禁止覆盖、重复建稿或自动审批 |
 
 采纳后可从原脚本改写历史接口核对 adapter。未采纳预览仅保存摘要，无法通过历史接口重新获取票据或内容。
+
+## A09–A13 与 G27
+
+以下接口位于 /api/v1/workspace，仅隔离试用开放，写请求需 CSRF。路径前缀为 /topics/model/{ip_id}/studio。
+
+| 方法与后缀 | 授权与结果 |
+| --- | --- |
+| GET 根路径 | 需目标 IP 写权限。返回 active、history、plan 和 prompt，初始 revision 为 0 |
+| POST /evaluate | 需目标 IP 写权限。试算四种场景，返回 prompt 和 results，每项包含 scene、sample 和 quality，不存草稿 |
+| PUT /publish | 操盘手提交设置和当前 revision，返回新 revision，过期返回 409 |
+
+设置字段为 model（local、gpt-4.1-mini、gpt-4.1）、timeout（1–8 秒）、opening（跟随人设、问题切入、先看结果）、focus（跟随人设、验收细节、空间动线、预算核对）、ending（现场核对、收藏清单、留言互动）。拒绝未知字段。选题建议返回 template、model、prompt、quality。quality 包含通过数 passed 和带 label、passed、detail 的 items。原模拟授权与人工确认继续生效。
+
+平台连接的渠道新增 saved，在当前登录没有活动任务但存在旧计划时返回上次模式、间隔及摘要。schedule 返回 next_seconds，暂停时为空。停止操作同时移除已保存计划。重新授权会清除旧计划。

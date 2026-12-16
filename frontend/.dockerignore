@@ -7,3 +7,6 @@
 !vite.config.ts
 !src/
 !src/**
+
+!Dockerfile.release
+!nginx.release.conf

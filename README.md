@@ -3,6 +3,8 @@
 [V3.0 Alpha 1 个人试用与接入指南](docs/PERSONAL-TRIAL.md) · 本机演练飞书脚本、抖音播放、巨量消耗及企微客资。
 [V3 开发准备与验收范围](docs/V3-PLAN.md) · 通过 `python start_trial.py --ai-preview` 启用独立本机模板演练。选题池支持结构复盘、选题推荐与模拟模型授权、用量、人工采纳演练。未接入真实模型。
 
+选题池的「模型配置与提示词模板」支持按 IP 试评四个样例、发布和载入历史版本。GPT 方案仅作接口模拟。部署工具与隔离演练见[发布与监控](docs/DEPLOYMENT.md)。
+
 二期请使用独立目录，先阅读 [投放与客资演练](docs/GROWTH.md)。
 V1.0 RC3 隔离演练请先阅读 [候选版说明](docs/RELEASE-V1.md) 和 [独立账号启动步骤](docs/ACCOUNT-REHEARSAL.md)。
 

@@ -1,4 +1,4 @@
-"""Local Chat Completions contract rehearsal. No HTTP transport or credentials."""
+"""Chat Completions adapter. Only local transports are bound in the workspace."""
 from concurrent.futures import ThreadPoolExecutor
 import json
 from threading import BoundedSemaphore
@@ -60,9 +60,9 @@ class ChatAdapter:
         self.transport = transport
         self.timeout = timeout
 
-    def generate(self, brief: Brief) -> tuple[str, Usage]:
-        payload = dict(model=ADAPTER, messages=[
-            dict(role="system", content="仅生成装修脚本草稿。未知信息留空，不含个人信息或联系方式。"),
+    def generate(self, brief: Brief, *, model=ADAPTER, prompt="") -> tuple[str, Usage]:
+        payload = dict(model=model, messages=[
+            dict(role="system", content="仅生成装修脚本草稿。未知信息留空，不含个人信息或联系方式。" + prompt),
             dict(role="user", content=brief.model_dump_json()),
         ], response_format=dict(type="json_schema", json_schema=dict(
             name="script", schema=ScriptContent.model_json_schema(), strict=True)))

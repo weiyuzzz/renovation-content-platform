@@ -50,7 +50,7 @@ def history(script_id: UUID, request: Request):
             log.object_type == "script", log.object_id == script["id"], log.outcome == "success",
             log.action.in_(("assistant.accept", "assistant.rewrite")),
         ).order_by(log.created_at.desc(), log.id.desc()).limit(20)).mappings()
-        allowed = ("field", "category", "risk", "word_version", "scope", "revision", "outcome", "remaining", "adapter")
+        allowed = ("field", "category", "risk", "word_version", "scope", "revision", "outcome", "remaining", "adapter", "template")
         return {"items": [dict(created_at=row["created_at"], action=row["action"],
                                **{key: row["after_json"][key] for key in allowed if key in row["after_json"]})
                           for row in rows]}

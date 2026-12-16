@@ -227,3 +227,11 @@
 从 18682fe 继续 codex/v3-ai，保持 Draft PR #27。脚本建议增加本机模拟适配、按账号和 IP 授权、额度预留和结算、最近 20 条记录、人工采纳及拒绝原因。移除 IP 写权限同步禁用模型授权。无供应商请求或实际费用。真实接入与账单对账待 Q21、Q23。
 
 本地执行 python -m pytest -q（159 项，含 15 项模型专项）、python -m pytest -qs tests/volume_rehearsal.py（2 项）、python -m alembic upgrade head --sql、npm ci、npm run build、HTTP smoke 和 Chromium 工作台、独立账号、试用包回归，均通过。移动端演练两次模拟用量合计 4 分，第三次被拦截，离线对比可继续。复制升级上一批演练库保留 7 份脚本。新包备份还原核对 8 份脚本、3 条模拟客资、3 条跟进、1 条授权和 2 条调用，外键检查无异常。CI 与下载链接见 [PR #27](https://github.com/weiyuzzz/renovation-content-platform/pull/27)。
+
+## V3.0 Alpha 1 · A09–A13、G27、UI01–02、OPS01
+
+从 c283137 继续 codex/v3-ai，保持 Draft PR #27。完成 Chat Completions 传输与本机合同模拟、按 IP 的方案和提示词版本、脚本差异化、四组合成样例评估、飞书与抖音只读计划持久化。工作台增加授权分组导航和选题查找，手机支持遮罩、焦点回退和更大的操作区。增加独立保护模式 Compose、启动检查与监控。真实模型、第三方授权、真实数据验收、告警外发与生产上线均未执行。
+
+本地 python -m pytest -q 通过 166 项，python -m pytest -qs tests/volume_rehearsal.py 通过 2 项。MySQL 迁移 SQL 生成、npm ci、npm run build、HTTP smoke、Chromium 工作台、独立账号与 V3 试用包通过。360 像素宽度完成查找、样例评估、模板发布、模拟拒绝与采纳。旧库复制升级核对 8 份脚本与 3 条客资。新库备份试恢复核对 8 份脚本、3 条客资、3 条跟进、1 个模板版本、1 条调用授权和 2 条调用，登录已清除，外键检查通过。
+
+本地两套发布 Compose 配置校验通过。云机容器构建遇到证书和磁盘限制，完整镜像启动、HTTPS MinIO、Web 代理与故障告警另交 Compose profiles 检查。结果与最新试用包见 [PR #27](https://github.com/weiyuzzz/renovation-content-platform/pull/27)。

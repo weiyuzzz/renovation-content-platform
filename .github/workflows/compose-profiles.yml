@@ -7,6 +7,8 @@ on:
       - backend/**
       - frontend/**
       - infra/minio/**
+      - infra/release/**
+      - scripts/check-release.sh
       - scripts/smoke.mjs
       - scripts/check-compose-profiles.sh
       - .github/workflows/compose-profiles.yml
@@ -30,3 +32,5 @@ jobs:
           node-version: '22'
       - name: Default startup, persistence and optional services
         run: bash scripts/check-compose-profiles.sh
+      - name: Isolated release and monitor rehearsal
+        run: bash scripts/check-release.sh

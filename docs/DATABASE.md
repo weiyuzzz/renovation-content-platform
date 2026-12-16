@@ -189,3 +189,9 @@ lead.import 只记录统计数，单条接触沿用 lead.touch。lead.export_mas
 - model_call 按 policy_id、day 建索引，day 按北京时间的调用发起日归属。topic_id 指向选题，script_id 仅采纳时写入。adapter 记录版本，input_tokens、output_tokens、cost_fen 为演练值。reserved 先占用 5 分，结算为 preview 或 comparison，异常为 failed，返回时权限或来源改变为 invalidated。preview 可进入 accepted 或 rejected。reason 仅存枚举或错误码。
 - 审计记录 assistant.policy、assistant.reserve、assistant.settle、assistant.review 及原预览和采纳摘要。上述两张表和审计不保存原始提示、凭据、脚本正文或上游响应。采纳后的脚本沿用原业务表。
 - 演练升级支持 20261216_lead_rotation、20261217_growth_beta 和本次版本，升级前后核对两张表行数，旧版本按零行处理。已有授权数据或无法检查时拒绝降级，须保留升级前完整备份。
+
+## 20261219_studio
+
+由 20261218_model_usage 升级。studio_revision 以 ip_id、revision 唯一，actor_id 记录发布人，settings 只存模型标识、超时与提示词选项。preflight_task 以 user_id、provider 唯一，保存 session_id 引用、模式、间隔、到期、下次时间、暂停、结果摘要和 90 秒执行租约。会话引用不存登录令牌，不设强外键以保留登出后的计划摘要。过期或无会话时无法自动执行。不持久化平台凭据、样本或原始响应。
+
+两表非空时拒绝直接降级。复制升级比对两表计数并清空登录，恢复后需重新授权。生产迁移工具见[部署与监控](DEPLOYMENT.md)。
