@@ -24,6 +24,8 @@ def install(api, prefix):
     api.state.generator = OfflineGenerator()
     from app.api.rewrite import router as rewrite_router
     from app.api.transcript import router as transcript_router
+    from app.api.discovery import router as discovery_router
+    api.include_router(discovery_router, prefix=prefix)
     api.include_router(transcript_router, prefix=prefix)
     api.include_router(rewrite_router, prefix=prefix)
     api.include_router(router, prefix=prefix)

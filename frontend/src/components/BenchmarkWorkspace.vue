@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TopicDiscovery from './TopicDiscovery.vue'
 import TranscriptPreview from './TranscriptPreview.vue'
 import TopicSuggestion from './TopicSuggestion.vue'
 import { aiPreviewEnabled, isMock } from '../api/workspace'
@@ -163,6 +164,16 @@ function updateStatus(event: Event, topic: Topic) {
   })
 }
 
+function showAdopted(id: string) {
+  void run(async () => {
+    topicStatus.value = topicIp.value = ''
+    await loadTopics()
+    notice.value = '已加入待写选题，可生成脚本建议。'
+    history.replaceState(null, '', '/topics#topic-' + id)
+    requestAnimationFrame(() => document.getElementById('topic-' + id)?.focus())
+  })
+}
+
 function demoTopic() {
   if (!window.confirm('在演练 IP 1 下创建模拟对标、拆解与防水选题？重复操作只打开原样例。')) return
   void run(async () => {
@@ -205,7 +216,8 @@ onMounted(() => run(async () => {
       const response = await request<{ item: Video }>('/benchmark/videos/' + encodeURIComponent(location.hash.slice(7)))
       selected.value = response.item
       await readAnalyses()
-      requestAnimationFrame(() => analysisHeading.value?.focus())
+      const source = new URLSearchParams(location.search).get('analysis')
+      requestAnimationFrame(() => (document.getElementById('analysis-' + source) || analysisHeading.value)?.focus())
     }
   }
 }))
@@ -264,7 +276,7 @@ onMounted(() => run(async () => {
         <p><a :href="selected.url" target="_blank" rel="noopener noreferrer">打开原视频（新标签页）</a></p>
         <button v-if="!analysisReady && error" class="button secondary" type="button" @click="run(readAnalyses)">重新加载拆解</button>
         <p v-if="analysisReady && !analyses.length">这个视频还没有可查看的拆解。</p>
-        <article v-for="record in analyses" :key="record.id" class="operations-row">
+        <article v-for="record in analyses" :key="record.id" :id="'analysis-' + record.id" tabindex="-1" class="operations-row">
           <div class="operations-heading">
             <h3>{{ record.hook_type }} · {{ ips.find(ip => ip.id === record.target_ip_id)?.canonical_name }}</h3>
             <button v-if="canEdit(record.target_ip_id)" type="button" class="button secondary" :disabled="busy" @click="startTopic(record)">转为选题</button>
@@ -341,6 +353,8 @@ onMounted(() => run(async () => {
         <p>V3 · 脚本助手使用离线模板，采纳后可在脚本工坊编辑。</p>
         <button v-if="canImport" class="button secondary" :disabled="busy" @click="demoTopic">体验防水样例</button>
       </div>
+      <TopicDiscovery v-if="aiPreviewEnabled && writableIps.length" :ips="writableIps" :initial-ip="topicIp" @adopted="showAdopted"
+        :csrf="session.csrf_token" @session-expired="emit('sessionExpired')" />
       <section v-if="initialized" aria-label="选题列表" class="operations-results">
         <p v-if="!topics.length">没有符合条件的选题。</p>
         <article v-for="topic in topics" :id="'topic-' + topic.id" :key="topic.id" class="operations-row operations-topic" tabindex="-1">

@@ -178,3 +178,7 @@ lead.import 只记录统计数，单条接触沿用 lead.touch。lead.export_mas
 ## V3.0 Alpha 1 · A03 获权文稿拆解
 
 不新增表或迁移。预览仅写 assistant.transcript 审计，关联视频和目标 IP，摘要只含规则版本和句数。确认填入仅修改浏览器表单，单独保存再写 benchmark_analysis。原文和引用不自动写入拆解、审计或选题，手工写入字段的内容仍按原流程保存。
+
+## V3 A04、A05
+
+无需迁移。读取已发布排期、原发布账号、七日快照和排期关联的脚本版本，预览不写入选题。确认写入 topic，保留 analysis_id、target_ip_id 和 pending 状态。复用 topic.create 审计，新增 assistant.discovery（版本、命中与推荐数）及 assistant.recommend（版本、拆解 ID），审计摘要不含正文、标题、人设或建议 key。

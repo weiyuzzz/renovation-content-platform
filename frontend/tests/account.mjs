@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -343,6 +344,44 @@ sys.stdout.buffer.write(out.getvalue())
     await page.getByText('脚本建议 · 11 个字段').waitFor()
     await clickLab('关闭预览')
     console.log('PASS: authorized transcript, source quotes, manual edits, topic to script preview')
+    await page.getByText('爆款结构与选题推荐 · 离线规则').click()
+    await page.getByLabel('推荐 IP').selectOption({label:'演练 IP 1'})
+    await page.getByLabel('发布截止日（北京）').fill('2025-09-01')
+    await clickLab('查看结构与建议')
+    await page.getByText('逐条核对播放和样本缺口').click()
+    await page.getByText('基线还差 3 条', {exact:true}).first().waitFor()
+    // The first video has 700 views. Add two more baselines and one exact 3x hit.
+    const { content } = JSON.parse(readFileSync(template, 'utf8')).records[0]
+    Object.assign(content, {opening:'怎么核对？', middle:'现场实测', ending:'请检查地漏。'})
+    for (const [day, views] of [[4, 600], [8, 800], [20, 2100]]) {
+      const timestamp = n => '2025-09-' + String(n).padStart(2,'0') + 'T11:00:00+08:00'
+      const draft = await api('/scripts', {title:'结构样例' + day, ip_id:script.ip_id, content})
+      const path = '/scripts/' + draft.id + '/transitions'
+      await api(path, {action:'submit', expected_revision:1})
+      const final = await api(path, {action:'approve', expected_revision:2})
+      const scheduled = await api('/schedule', {version_id:final.versions[0].id, scheduled_at:timestamp(day)})
+      const publication = '/schedule/' + scheduled.id + '/publication'
+      const {accounts} = await api(publication)
+      const posted = await api(publication, {platform_account_id:accounts[0].id, advertise:false,
+        external_video_id:'structure-' + day, published_at:timestamp(day), url:'https://example.invalid/' + day})
+      await api('/published-videos/' + posted.id + '/metrics/7', {observed_at:timestamp(day + 7), views}, 'PUT')
+    }
+    await page.getByLabel('发布截止日（北京）').fill('2025-09-20')
+    await clickLab('查看结构与建议')
+    await page.getByText('提问开场 → 现场核验 → 建议现场核对 · 1 条', {exact:true}).waitFor()
+    const idea = page.locator('.idea').first()
+    const title = await idea.locator('strong').innerText()
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    page.once('dialog', dialog => dialog.dismiss())
+    await idea.getByRole('button').click()
+    await idea.waitFor()
+    page.once('dialog', dialog => dialog.accept())
+    await idea.getByRole('button').click()
+    const adopted = page.locator('.operations-topic').filter({hasText:title})
+    await adopted.getByText('生成脚本建议').click()
+    await page.getByText('脚本建议 · 11 个字段').waitFor()
+    await clickLab('关闭预览')
+    console.log('PASS: mobile baseline gaps, recommendation cancel, adoption and script preview')
     await page.setViewportSize({width:1440,height:900})
     console.log('PASS: V3 preview, cancel, mobile adoption and read-only comparison')
   }

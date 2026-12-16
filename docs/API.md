@@ -324,3 +324,10 @@ GET 根路径的 channels 各自新增 grant 和 schedule。grant 为连接版�
 ## V3.0 Alpha 1 · A03 获权文稿拆解
 
 POST /api/v1/workspace/benchmark/videos/{video_id}/transcript 只在独立 --ai-preview 试用库注册。需要会话、CSRF、可写目标 IP 与存在的视频。JSON 仅接受 target_ip_id、authorized（布尔真）与 text（1–12000 字符，每句至多 800 字符）。空白、疑似手机号和未确认授权返回 422。返回 version、count、cards 与 fields。每项卡片包含 key、label、tag、number（从 1 开始的句序）和 quote（原文子串）。无匹配时后三项为 null。人工核对后沿用原 analyses、topics 接口保存。
+
+## V3 选题池离线复盘与推荐
+
+仅独立试用库启用 --ai-preview 时注册，POST 需要会话、CSRF 与可写 IP。路径前缀为 /api/v1/workspace/topics/discovery/{ip_id}。两次请求均传 end=YYYY-MM-DD（北京时间，2000 年至今天）。
+
+- POST 前缀路径返回 report（起止日期、最少样本、倍数、逐片判定、缺口、结构频次）、has_sources 和 ideas（标题、说明、原因、拆解 ID、对标视频 ID、建议 key）。没有数据时返回空列表。
+- POST 前缀路径加 /accept，仅接受 key 和 confirmed=true。重算当前候选，检查会话、人设、IP、截止日和建议内容。成功只返回新待写选题的 id。重复、失效或来源不再匹配返回 409，字段非法或未确认返回 422，撤权按现有 IP 规则返回 403 或 404。

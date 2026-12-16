@@ -215,3 +215,9 @@
 ## V3.0 Alpha 1 · A03 获权文稿拆解
 
 沿用 codex/v3-ai 和 Draft PR #27。对标库新增本机文稿拆解与逐句引用，人工选择填入空白字段后复用拆解、选题、脚本建议流程。新增 5 项测试。本地 python -m pytest -q 通过 139 项，python -m pytest -qs tests/volume_rehearsal.py 通过 2 项，npm ci、npm run build、Chromium 工作台、独立账号和试用包回归均通过。仅使用合成数据。详见[试用步骤](PERSONAL-TRIAL.md)。后续 A04 先核对统计窗口、样本门槛和结构依据。
+
+## V3.0 Alpha 1 · A04、A05 离线闭环
+
+从 676e01c 继续 codex/v3-ai，保留 Draft PR #27。选题池支持按 IP 查看本方成片的播放判定、核对样本缺口、提炼发布版脚本结构、按人设和已有拆解推荐、编导确认入池、生成脚本建议。使用隔离合成数据，未接真实模型或外部平台。
+
+新增 5 项后端用例。执行 python -m pytest -q、python -m pytest -qs tests/volume_rehearsal.py、npm ci、npm run build、HTTP smoke 和 Chromium 工作台、独立账号、试用包回归。手机端验证七日播放 2100 与中位数 700 的边界、取消与确认入池、脚本预览。修复同页确认后列表未更新。试用包备份恢复校验 7 份脚本、3 条模拟客资及 3 条跟进。最终测试数字、CI 和下载链接见 [PR #27](https://github.com/weiyuzzz/renovation-content-platform/pull/27)。后续按 Q05、Q21、Q22 核对正式数据、模型授权、费用和人工审核。
